@@ -1,0 +1,27 @@
+{
+  "publisherName": "Saryam Engineering Private Limited",
+  "publisherCountry": "India",
+  "publisherState": "Tamil Nadu",
+  "publisherAddress": "Industrial Plot No. 11, Area III, Nagavalli Amman Koil Street, Maraimalai Nagar, Chengalpattu, Tamil Nadu 603209, India",
+  "gstNumber": "33AAPCS9068L1ZJ",
+  "supportEmail": "support@saryam.com",
+  "bundleIdentifier": "com.Saryam.Dyno",
+  "teamID": "4WJYCX9MV7",
+  "version": "1.1.0",
+  "buildNumber": "5",
+  "legalVersion": "2026-12-30",
+  "updateRepository": "SaryamTech/Dyno",
+  "publicRelease": false,
+  "legalReviewApproved": true,
+  "weatherUseApproved": true,
+  "weatherProvider": "metNorway",
+  "releaseQAApproved": true,
+  "whatsNew": {
+    "version": "1.1.0",
+    "lines": [
+      "A launcher on ⌘Space.",
+      "A dashboard, clipboard and snippets.",
+      "A new glass look."
+    ]
+  }
+}

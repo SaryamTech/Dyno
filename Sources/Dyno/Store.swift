@@ -1,0 +1,435 @@
+import AppKit
+import Combine
+import DynoCore
+import ServiceManagement
+import UniformTypeIdentifiers
+import UserNotifications
+
+@MainActor final class DynoStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    @Published var state: SavedState
+    /// Choosing any tab leaves the controls, so that Overview always leads back to the dashboard.
+    @Published var tab: IslandTab = .overview { didSet { if showingControls { showingControls = false } else if tab != oldValue { arrange() } } }
+    @Published var showingControls = false { didSet { if showingControls != oldValue { arrange() } } }
+    @Published var expanded = false {
+        didSet {
+            guard expanded != oldValue else { return }
+            if expanded { now = Date(); preparing = false }
+            scheduleTick()
+            arrange()
+        }
+    }
+    /// Runs after every change that can move or resize the island. The window's owner sets it.
+    var arranged: () -> Void = {}
+    /// The first page exists for a moment without being visible. See `prepare`.
+    @Published private(set) var preparing = false
+    @Published var hovering = false { didSet { if hovering != oldValue { arranged() } } }
+    @Published var metrics = IslandMetrics(frame: .zero, notchWidth: 0, headerHeight: 38) {
+        didSet { if expanded { pageSize = CGSize(width: metrics.frame.width, height: metrics.frame.height - metrics.headerHeight) } }
+    }
+    /// The room below the header of the open island. It stays the same while the island closes.
+    private(set) var pageSize = IslandLayout.glance.expandedSize
+    /// The time the views show. It only moves while something on screen depends on it.
+    @Published var now = Date()
+    @Published var toast: String?
+    @Published var weatherError: String?
+    @Published var loadingWeather = false
+    @Published var fileImportCount = 0
+    @Published var notificationStatus = "Not requested"
+    @Published var loginError: String?
+    let system = SystemService()
+    let calendar = CalendarService()
+    let media = MediaService()
+    let monitor = SystemMonitor()
+    private let metronome = FocusMetronome()
+    private var ticker: Timer?
+    private var ticking = false
+    private var saveTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var pendingWeatherIDs: Set<Int> = []
+    private var nextWeatherAttempt = Date.distantPast
+    var nextUpdateCheck = Date.distantPast
+    private var lastSystemUpdate = Date.distantPast
+    private var lastCalendarUpdate = Date.distantPast
+    private var storageWritable = true
+    private var canScheduleNotifications = false
+    let supportURL: URL
+    var stateURL: URL { supportURL.appendingPathComponent("state.json") }
+    var shelfURL: URL { supportURL.appendingPathComponent("Shelf", isDirectory: true) }
+    var selectedLocation: WeatherLocation? {
+        state.locations.first { $0.id == state.selectedLocationID } ?? state.locations.first
+    }
+    var currentWeather: WeatherCache? {
+        selectedLocation.flatMap { location in
+            guard let cache = state.weatherCache[String(location.id)], cache.forecast.provider == "metNorway" else { return nil }
+            return cache
+        }
+    }
+    var visibleTabs: [IslandTab] {
+        IslandTab.allCases.filter { !state.preferences.isHidden($0) || $0 == .settings }
+    }
+    var nextTimer: Countdown? {
+        state.timers.filter(\.isRunning).min { $0.remaining(at: now) < $1.remaining(at: now) }
+    }
+    /// Lays the first page out once after the start. The first time loads fonts and symbols, which nobody should have to wait for.
+    func prepare() async {
+        guard !expanded, !needsOnboarding else { return }
+        preparing = true
+        try? await Task.sleep(for: .milliseconds(200))
+        preparing = false
+    }
+    var loginEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    var needsOnboarding: Bool {
+        !state.preferences.onboardingComplete || LegalDocuments.configuration.requiresAcceptance(savedVersion: state.preferences.acceptedLegalVersion)
+    }
+    var islandLayout: IslandLayout {
+        guard !needsOnboarding else { return .onboarding }
+        switch tab {
+        case .overview: return showingControls ? .controls : .glance
+        case .focus: return .focus
+        case .timers: return .timers
+        case .weather: return .weather
+        case .media: return .media
+        case .clipboard: return .clipboard
+        case .shelf: return .shelf
+        case .notes: return .notes
+        case .settings: return .settings
+        }
+    }
+
+    init(preview: Bool = false) {
+        supportURL = preview ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) : DynoFolders.support
+        let path = supportURL.appendingPathComponent("state.json")
+        var startupError: String?
+        if FileManager.default.fileExists(atPath: path.path) {
+            do {
+                state = try JSONDecoder().decode(SavedState.self, from: Data(contentsOf: path))
+            } catch {
+                state = SavedState()
+                startupError = "Saved state could not be read. Original preserved; open Data folder to recover."
+            }
+        } else { state = SavedState() }
+        super.init()
+        calendar.integrationsEnabled = !needsOnboarding
+        if preview { storageWritable = false; media.connected = false; calendar.integrationsEnabled = false; return }
+        BrowserMediaMailbox().disable()
+        if startupError != nil { storageWritable = false }
+        do { try FileManager.default.createDirectory(at: shelfURL, withIntermediateDirectories: true) }
+        catch { startupError = "Cannot create Dyno’s local storage: \(error.localizedDescription)" }
+        UNUserNotificationCenter.current().delegate = self
+        Task { await updateNotificationStatus(); scheduleNotifications() }
+        ticking = true
+        system.watchPower { [weak self] in self?.refreshSystem(at: Date()) }
+        wake()
+        updateMetronome()
+        if let startupError { toast = startupError }
+    }
+
+    /// The dashboard's figures are read only while it is open, and no longer once it starts to close.
+    private func arrange() {
+        if expanded, islandLayout == .glance { monitor.start() } else { monitor.stop() }
+        arranged()
+    }
+    /// A second while something counts or the island is open. Closed and quiet, twice a minute is enough for the slow checks.
+    var tickInterval: TimeInterval {
+        if expanded || state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) { return 1 }
+        return media.connected && media.browser != .system ? 10 : 30
+    }
+    private func scheduleTick() {
+        guard ticking, ticker?.isValid != true || ticker?.timeInterval != tickInterval else { return }
+        ticker?.invalidate()
+        let timer = Timer(timeInterval: tickInterval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick(Date()) } }
+        timer.tolerance = tickInterval / 10
+        RunLoop.main.add(timer, forMode: .common)
+        ticker = timer
+    }
+    /// Catches up at once after sleep. Clocks count by the date, so nothing is lost while the Mac sleeps.
+    func wake() {
+        guard ticking else { return }
+        tick(Date())
+        scheduleTick()
+    }
+
+    func changed(reschedule: Bool = false) {
+        now = Date()
+        calendar.integrationsEnabled = !needsOnboarding
+        updateMetronome()
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.save()
+        }
+        if reschedule { scheduleNotifications() }
+        scheduleTick()
+        arrange()
+    }
+
+    func save() {
+        guard storageWritable else { return }
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(state).write(to: stateURL, options: .atomic)
+        } catch { showToast("Could not save: \(error.localizedDescription)") }
+    }
+
+    func tick(_ date: Date) {
+        let counting = state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) || expanded && state.stopwatch.isRunning
+        if counting || expanded && !Calendar.current.isDate(date, equalTo: now, toGranularity: .minute) { now = date }
+        var didChange = false
+        // Calling a mutating function on published state redraws every view, so only running clocks are touched.
+        for index in state.timers.indices where state.timers[index].isRunning {
+            if state.timers[index].tick(at: date) {
+                completion("\(state.timers[index].name) finished")
+                didChange = true
+            }
+        }
+        if state.focus.clock.isRunning, let phase = state.focus.tick(at: date) {
+            completion("\(phase.title) complete · \(state.focus.phase.title) next")
+            if phase == .work {
+                if !needsOnboarding, state.preferences.logFocusToCalendar, let session = state.focus.history.last {
+                    do { try calendar.logFocusSession(session) }
+                    catch { showToast("Focus saved locally; calendar logging failed: \(error.localizedDescription)") }
+                }
+                if !needsOnboarding, state.preferences.showBreakScreen { NotificationCenter.default.post(name: .dynoBreakStarted, object: nil) }
+            }
+            didChange = true
+        }
+        if didChange { changed(reschedule: true) }
+        guard !needsOnboarding else { return }
+        if date.timeIntervalSince(lastSystemUpdate) > 10 {
+            refreshSystem(at: date)
+        }
+        if date.timeIntervalSince(lastCalendarUpdate) > 60 {
+            lastCalendarUpdate = date
+            calendar.refresh()
+        }
+        checkForUpdateIfDue(date)
+        media.keepCurrent(at: date, visible: expanded)
+        if expanded, selectedLocation != nil, date >= nextWeatherAttempt {
+            let age = currentWeather.map { date.timeIntervalSince($0.fetchedAt) } ?? .infinity
+            if age > 900 {
+                nextWeatherAttempt = date.addingTimeInterval(60)
+                Task { await refreshWeather() }
+            }
+        }
+        scheduleTick()
+    }
+
+    private func refreshSystem(at date: Date) {
+        guard !needsOnboarding else { return }
+        lastSystemUpdate = date
+        let previousBattery = system.battery
+        let previouslyCharging = system.charging
+        system.refresh(includeBluetooth: state.preferences.bluetooth)
+        if let previousBattery, let battery = system.battery {
+            if previouslyCharging != system.charging { showToast(system.charging ? "Connected to power · \(battery)%" : "On battery · \(battery)%") }
+            else if previousBattery > 20 && battery <= 20 && !system.charging { showToast("Battery is running low · \(battery)%") }
+        }
+    }
+
+    func showToast(_ message: String) {
+        toastTask?.cancel()
+        toast = message
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    private func completion(_ message: String) {
+        showToast(message)
+        if state.preferences.sound && !canScheduleNotifications { NSSound(named: "Glass")?.play() }
+    }
+
+    func addTimer(name: String, minutes: Double) {
+        guard minutes.isFinite, minutes > 0, minutes <= 1440 else { return }
+        var timer = Countdown(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Timer" : name, duration: minutes * 60)
+        timer.start(at: Date())
+        state.timers.append(timer)
+        changed(reschedule: true)
+    }
+    func toggleTimer(_ id: UUID) {
+        guard let index = state.timers.firstIndex(where: { $0.id == id }) else { return }
+        if state.timers[index].completed { state.timers[index].restart(at: Date()) }
+        else if state.timers[index].isRunning { state.timers[index].pause(at: Date()) }
+        else { state.timers[index].start(at: Date()) }
+        changed(reschedule: true)
+    }
+    func restartTimer(_ id: UUID) {
+        guard let index = state.timers.firstIndex(where: { $0.id == id }) else { return }
+        state.timers[index].restart(at: Date())
+        changed(reschedule: true)
+    }
+    func deleteTimer(_ id: UUID) {
+        state.timers.removeAll { $0.id == id }
+        changed(reschedule: true)
+    }
+    func focusAction(_ action: String) {
+        switch action {
+        case "toggle": state.focus.toggle(at: Date())
+        case "restart": state.focus.restart(at: Date())
+        case "skip": state.focus.skip(at: Date())
+        case "reset": state.focus.resetCycle()
+        default: return
+        }
+        changed(reschedule: true)
+    }
+    func addTask(_ title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        state.checklist.append(ChecklistItem(title: title))
+        changed()
+    }
+    func clearFocusHistory() { state.focus.clearHistory(); changed() }
+    private func updateMetronome() {
+        metronome.configure(enabled: !needsOnboarding && state.preferences.metronome && state.focus.phase == .work && state.focus.clock.isRunning, bpm: state.preferences.metronomeBPM)
+    }
+
+    func requestNotifications() async {
+        do {
+            _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            await updateNotificationStatus()
+            scheduleNotifications()
+        } catch { showToast(error.localizedDescription) }
+    }
+    private func updateNotificationStatus() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        canScheduleNotifications = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+        notificationStatus = canScheduleNotifications ? "Enabled" : settings.authorizationStatus == .denied ? "Denied in System Settings" : "Not requested"
+    }
+    private func scheduleNotifications() {
+        guard canScheduleNotifications else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        var clocks = state.timers.filter(\.isRunning)
+        if state.focus.clock.isRunning { clocks.append(state.focus.clock) }
+        for clock in clocks.sorted(by: { $0.remaining(at: now) < $1.remaining(at: now) }).prefix(60) {
+            let content = UNMutableNotificationContent()
+            content.title = "\(clock.name) complete"
+            content.body = "Time for your next step."
+            if state.preferences.sound { content.sound = .default }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, clock.remaining(at: Date())), repeats: false)
+            center.add(.init(identifier: clock.id.uuidString, content: content, trigger: trigger)) { error in
+                if let error { Task { @MainActor in self.showToast("Notification: \(error.localizedDescription)") } }
+            }
+        }
+    }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    func setLogin(_ enabled: Bool) {
+        do {
+            if enabled { try SMAppService.mainApp.register() }
+            else { try SMAppService.mainApp.unregister() }
+            loginError = nil
+        } catch { loginError = error.localizedDescription }
+        objectWillChange.send()
+    }
+
+    func refreshWeather() async {
+        guard let location = selectedLocation, !pendingWeatherIDs.contains(location.id) else { return }
+        pendingWeatherIDs.insert(location.id)
+        loadingWeather = true
+        defer {
+            pendingWeatherIDs.remove(location.id)
+            loadingWeather = !pendingWeatherIDs.isEmpty
+        }
+        do {
+            let forecast = try await WeatherService.forecast(for: location, cachedTimeZone: state.weatherCache[String(location.id)]?.forecast.timezone)
+            guard state.locations.contains(where: { $0.id == location.id }) else { return }
+            state.weatherCache[String(location.id)] = WeatherCache(forecast: forecast, fetchedAt: Date())
+            if selectedLocation?.id == location.id { weatherError = nil }
+            if selectedLocation?.id == location.id { nextWeatherAttempt = Date().addingTimeInterval(900) }
+            changed()
+        } catch {
+            if selectedLocation?.id == location.id { weatherError = "Weather unavailable: \(error.localizedDescription)" }
+            if selectedLocation?.id == location.id { nextWeatherAttempt = Date().addingTimeInterval(60) }
+        }
+    }
+    func addLocation(_ location: WeatherLocation) {
+        if !state.locations.contains(where: { $0.id == location.id }) { state.locations.append(location) }
+        state.selectedLocationID = location.id
+        nextWeatherAttempt = .distantPast
+        changed()
+        Task { await refreshWeather() }
+    }
+    func selectLocation(_ id: Int) {
+        state.selectedLocationID = id
+        weatherError = nil
+        nextWeatherAttempt = .distantPast
+        changed()
+        Task { await refreshWeather() }
+    }
+    func removeLocation(_ id: Int) {
+        state.locations.removeAll { $0.id == id }
+        state.weatherCache.removeValue(forKey: String(id))
+        if state.selectedLocationID == id { state.selectedLocationID = state.locations.first?.id }
+        changed()
+    }
+    func temperature(_ celsius: Double) -> String {
+        "\(Int((state.preferences.fahrenheit ? celsius * 9 / 5 + 32 : celsius).rounded()))°"
+    }
+
+    func shelfFile(_ item: ShelfItem) -> URL { shelfURL.appendingPathComponent(item.storedName) }
+    func importFiles(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        fileImportCount += urls.count
+        Task {
+            for source in urls {
+                let id = UUID()
+                let storedName = "\(id.uuidString)-\(source.lastPathComponent)"
+                let destination = shelfURL.appendingPathComponent(storedName)
+                do {
+                    try await Task.detached(priority: .userInitiated) {
+                        let accessed = source.startAccessingSecurityScopedResource()
+                        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+                        try FileManager.default.copyItem(at: source, to: destination)
+                    }.value
+                    state.shelf.append(ShelfItem(id: id, filename: source.lastPathComponent, storedName: storedName))
+                    changed()
+                } catch { showToast("Import failed: \(error.localizedDescription)") }
+                fileImportCount -= 1
+            }
+        }
+    }
+    func removeShelfItem(_ item: ShelfItem) {
+        do {
+            if FileManager.default.fileExists(atPath: shelfFile(item).path) { try FileManager.default.removeItem(at: shelfFile(item)) }
+            state.shelf.removeAll { $0.id == item.id }
+            changed()
+        } catch { showToast(error.localizedDescription) }
+    }
+    func chooseFiles() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { [weak self] response in
+            if response == .OK { self?.importFiles(panel.urls) }
+        }
+    }
+    func exportHistory() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "Dyno-focus.csv"
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url, let self else { return }
+            let formatter = ISO8601DateFormatter()
+            let rows = self.state.focus.history.map { session in
+                let title = session.task.replacingOccurrences(of: "\"", with: "\"\"")
+                return "\(formatter.string(from: session.endedAt)),\(Int(session.duration)),\"\(title)\""
+            }
+            do { try (["ended_at,duration_seconds,task"] + rows).joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8) }
+            catch { self.showToast(error.localizedDescription) }
+        }
+    }
+}
+
+extension Notification.Name {
+    static let dynoSetupFinished = Notification.Name("dynoSetupFinished")
+    static let dynoShowWelcome = Notification.Name("dynoShowWelcome")
+    static let dynoBreakStarted = Notification.Name("dynoBreakStarted")
+}

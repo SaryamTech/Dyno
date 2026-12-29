@@ -1,0 +1,26 @@
+{
+  "checklist": [{"done": true, "id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A01", "title": "Water the plants"}],
+  "focus": {
+    "clock": {"completed": false, "duration": 1500, "id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A02", "name": "Focus", "pausedRemaining": 900},
+    "completedInCycle": 2,
+    "configuration": {"autoStartBreaks": false, "autoStartWork": true, "longBreakMinutes": 15, "sessionsBeforeLongBreak": 4, "shortBreakMinutes": 5, "workMinutes": 25},
+    "history": [{"duration": 1500, "endedAt": 785000000, "id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A03", "task": "Write tests"}],
+    "phase": "work",
+    "task": "Design review"
+  },
+  "launchers": [{"id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A04", "title": "Example", "url": "https://example.com"}],
+  "locations": [{"country": "India", "id": -12, "latitude": 13.08, "longitude": 80.27, "name": "Chennai", "timeZoneIdentifier": "Asia/Kolkata"}],
+  "notes": "Fixture note",
+  "preferences": {
+    "accentColor": "#398BFF", "animateWeather": true, "appearance": "dark", "bluetooth": false, "confirmFocusInterruptions": false,
+    "fahrenheit": false, "floating": false, "followActiveScreen": false, "hiddenTabs": ["shelf"], "hideInFullscreen": true,
+    "islandWidth": 240, "logFocusToCalendar": false, "metronome": false, "metronomeBPM": 60, "onboardingComplete": true,
+    "reduceMotion": false, "screenID": 0, "showBreakScreen": false, "sound": true
+  },
+  "selectedLocationID": -12,
+  "shelf": [{"filename": "a.txt", "id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A05", "storedName": "x-a.txt"}],
+  "stopwatch": {"accumulated": 12.5, "laps": [3, 9]},
+  "timers": [{"completed": false, "duration": 300, "id": "0B4E0F9C-6E8B-4C57-9C55-7C2D7D1C7A06", "name": "Tea", "pausedRemaining": 120}],
+  "version": 1,
+  "weatherCache": {}
+}

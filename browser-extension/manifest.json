@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "Dyno Media Bridge",
+  "version": "0.1.0",
+  "description": "Connect HTML audio and video in Zen to your local Dyno island. No cloud service or analytics.",
+  "browser_specific_settings": {
+    "gecko": { "id": "dyno-media@dynoapp.local", "strict_min_version": "115.0" }
+  },
+  "permissions": ["nativeMessaging", "tabs", "http://*/*", "https://*/*"],
+  "background": { "scripts": ["background.js"], "persistent": true },
+  "content_scripts": [{
+    "matches": ["http://*/*", "https://*/*"],
+    "js": ["content.js"],
+    "all_frames": true,
+    "run_at": "document_idle"
+  }]
+}
