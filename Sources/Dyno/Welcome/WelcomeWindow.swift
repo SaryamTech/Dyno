@@ -43,8 +43,15 @@ import SwiftUI
         // Once is enough for an update. A copy in the installer does not count; Dyno does not live there.
         if occasion == .updated, !WelcomeView.runningFromDiskImage { store.state.preferences.lastRelease = metadata.release; store.changed() }
         let view = WelcomeView(launcher: launcher, occasion: occasion) { [weak self] in self?.close() }
-        window.contentView = NSHostingView(rootView: view.environmentObject(store))
+        let hosting = NSHostingView(rootView: view.environmentObject(store))
+        hosting.focusRingType = .none
+        hosting.wantsLayer = true
+        hosting.layer?.cornerRadius = 26
+        hosting.layer?.cornerCurve = .continuous
+        hosting.layer?.masksToBounds = true
+        window.contentView = hosting
         window.center()
+        window.invalidateShadow()
         closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
             // The picture moves only while there is a window.
             MainActor.assumeIsolated { self?.closed() }

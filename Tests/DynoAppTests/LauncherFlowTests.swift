@@ -330,6 +330,32 @@ import SwiftUI
         XCTAssertFalse(read.launcher.clipboardEnabled)
         XCTAssertEqual(read.islandWidth, 244)
     }
+    @MainActor func testScrollingTemporarilySuppressesHoverSelection() {
+        let services = LauncherFixture.services(), model = services.model
+        model.willShow(pointer: CGPoint(x: 10, y: 10))
+        let rows = model.sections.flatMap(\.items).map(\.id)
+        XCTAssertTrue(rows.count > 3)
+        model.didScroll(at: ProcessInfo.processInfo.systemUptime)
+        model.pointer(over: rows[2], at: CGPoint(x: 20, y: 20))
+        XCTAssertEqual(model.selection, rows[0], "Active scroll keeps selection from jumping under the pointer")
+        model.didScroll(at: 0)
+        model.pointer(over: rows[2], at: CGPoint(x: 24, y: 20))
+        XCTAssertEqual(model.selection, rows[2], "Pointer movement selects again after scrolling stops")
+        model.didHide()
+    }
+    @MainActor func testLauncherPanelClipsToRoundedCorners() {
+        let services = LauncherFixture.services()
+        services.controller.show()
+        defer { services.controller.hide() }
+        let panel = NSApp.windows.first { $0.title == "Dyno Launcher" }
+        XCTAssertNotNil(panel)
+        let contentView = panel?.contentView
+        XCTAssertEqual(contentView?.wantsLayer, true)
+        XCTAssertEqual(contentView?.layer?.cornerRadius, 24)
+        XCTAssertEqual(contentView?.layer?.cornerCurve, .continuous)
+        XCTAssertEqual(contentView?.layer?.masksToBounds, true)
+        XCTAssertEqual(contentView?.focusRingType, NSFocusRingType.none)
+    }
 }
 
 private struct EmptyPage: View { var body: some View { Color.clear } }

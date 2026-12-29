@@ -49,7 +49,7 @@ struct DynoBackdrop<Outline: Shape>: View {
         .onChange(of: glass != nil, initial: true) { _, isGlass in if isGlass { lingers = true } }
         .task(id: glass != nil) {
             guard glass == nil, lingers else { return }
-            try? await Task.sleep(for: .seconds(IslandMotion.duration + 0.1))
+            try? await Task.sleep(for: .seconds(IslandMotion.duration + 0.04))
             if !Task.isCancelled { lingers = false }
         }
     }

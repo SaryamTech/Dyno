@@ -2,7 +2,7 @@ import AppKit
 import DynoCore
 import SwiftUI
 
-enum LauncherIcon {
+enum LauncherIcon: Equatable {
     /// An SF Symbol.
     case symbol(String)
     /// The Finder icon of a file or app.
@@ -13,6 +13,18 @@ enum LauncherIcon {
     /// An emoji or a character.
     case text(String)
     case color(Color)
+
+    static func == (lhs: LauncherIcon, rhs: LauncherIcon) -> Bool {
+        switch (lhs, rhs) {
+        case (.symbol(let a), .symbol(let b)): return a == b
+        case (.file(let a), .file(let b)): return a == b
+        case (.image(let a), .image(let b)): return a === b
+        case (.picture(let a), .picture(let b)): return a == b
+        case (.text(let a), .text(let b)): return a == b
+        case (.color(let a), .color(let b)): return a == b
+        default: return false
+        }
+    }
 }
 
 struct LauncherAction: Identifiable {
@@ -86,6 +98,8 @@ struct LauncherEmpty {
     var isLoading: Bool { get }
     /// The answer to the last question is still to come. Until then the list keeps the rows it has.
     var awaitsResults: Bool { get }
+    /// Non-nil when the source can report whether its underlying state changed since the last reload.
+    var stateStamp: Int? { get }
     func activate()
     func deactivate()
     func sections(for query: String) -> [LauncherSection]
@@ -97,6 +111,7 @@ extension LauncherSource {
     var showsDetail: Bool { false }
     var isLoading: Bool { false }
     var awaitsResults: Bool { false }
+    var stateStamp: Int? { nil }
     func activate() {}
     func deactivate() {}
 }

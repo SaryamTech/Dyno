@@ -394,6 +394,17 @@ import Foundation
         XCTAssertNil(tracker.consume(horizontal: -60, vertical: 0, timestamp: 1.05, phased: false))
         XCTAssertEqual(tracker.consume(horizontal: 60, vertical: 0, timestamp: 2, phased: false), -1)
     }
+    func testVerticalScrollLocksAxisAgainstDiagonalJitter() {
+        var tracker = IslandSwipeTracker()
+        XCTAssertNil(tracker.consume(horizontal: -2, vertical: 10, timestamp: 1, began: true))
+        XCTAssertFalse(tracker.isHorizontal, "Vertical gesture locks vertical and never swallows scroll")
+        XCTAssertNil(tracker.consume(horizontal: -60, vertical: 4, timestamp: 1.02))
+        XCTAssertFalse(tracker.isHorizontal)
+        XCTAssertNil(tracker.consume(horizontal: -40, vertical: 0, timestamp: 1.04, ended: true))
+        XCTAssertNil(tracker.consume(horizontal: -20, vertical: 1, timestamp: 2, began: true))
+        XCTAssertTrue(tracker.isHorizontal, "Clean horizontal gesture locks horizontal")
+        XCTAssertEqual(tracker.consume(horizontal: -35, vertical: 1, timestamp: 2.02), 1)
+    }
     func testSystemMediaSnapshotMapsNativePlayer() throws {
         let data = Data("""
         {"title":"Test song","artist":"Artist","playing":true,"processIdentifier":123,"bundleIdentifier":"com.apple.Music","elapsedTime":12,"elapsedTimeNow":14,"duration":120}

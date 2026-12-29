@@ -57,7 +57,7 @@ struct ControlsView: View {
                     Button("Show connected Bluetooth devices") {
                         store.state.preferences.bluetooth = true
                         store.changed()
-                        system.refresh(includeBluetooth: true)
+                        system.refreshAsync(includeBluetooth: true)
                     }.buttonStyle(DynoButtonStyle())
                 } else if system.devices.isEmpty {
                     Text("No connected Bluetooth devices reported.").foregroundStyle(DynoPalette.secondary)
@@ -67,6 +67,9 @@ struct ControlsView: View {
                 Text("Device batteries and AirPods switching are not exposed by this integration.").font(.system(size: 11)).foregroundStyle(DynoPalette.secondary)
             }
             launchers
+        }
+        .onAppear {
+            if store.state.preferences.bluetooth { system.refreshAsync(includeBluetooth: true) }
         }
     }
     private var calendarCard: some View {

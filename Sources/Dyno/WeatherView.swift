@@ -123,7 +123,7 @@ struct WeatherView: View {
                     }.font(.system(size: 12)).foregroundStyle(DynoPalette.secondary)
                 }
                 Spacer()
-                WeatherAnimation(condition: forecast.condition, isDay: forecast.current.is_day == 1, enabled: store.state.preferences.animateWeather && !store.state.preferences.reduceMotion)
+                WeatherAnimation(condition: forecast.condition, isDay: forecast.current.is_day == 1, enabled: store.expanded && store.tab == .weather && store.state.preferences.animateWeather && !store.state.preferences.reduceMotion)
                     .frame(width: 175, height: 155)
             }.padding(.horizontal, 6)
         }
@@ -220,21 +220,25 @@ struct WeatherAnimation: View {
             context.fill(cloud, with: .linearGradient(.init(colors: [DynoPalette.ink.opacity(0.55), DynoPalette.ink.opacity(0.25)]), startPoint: CGPoint(x: 80, y: 40), endPoint: CGPoint(x: 80, y: 100)))
         }
         if [.rain, .storm, .snow].contains(condition) {
+            var precipitation = Path()
+            let speed = condition == .snow ? 16.0 : 65.0
             for index in 0..<24 {
                 let seed = Double(index)
-                let speed = condition == .snow ? 16.0 : 65.0
                 let fall = (time * speed + seed * 21).truncatingRemainder(dividingBy: 67)
                 let sway: Double = condition == .snow ? sin(time + seed) * 7 : -fall * 0.15
                 let horizontal: Double = 35 + (seed * 29).truncatingRemainder(dividingBy: 105) + sway
                 let point = CGPoint(x: horizontal, y: 89 + fall)
                 if condition == .snow {
-                    context.fill(Path(ellipseIn: CGRect(x: point.x, y: point.y, width: 2.5, height: 2.5)), with: .color(DynoPalette.ink.opacity(0.6)))
+                    precipitation.addEllipse(in: CGRect(x: point.x, y: point.y, width: 2.5, height: 2.5))
                 } else {
-                    var rain = Path()
-                    rain.move(to: point)
-                    rain.addLine(to: CGPoint(x: point.x - 2, y: point.y + 8))
-                    context.stroke(rain, with: .color(DynoPalette.ink.opacity(0.45)), style: .init(lineWidth: 1.3, lineCap: .round))
+                    precipitation.move(to: point)
+                    precipitation.addLine(to: CGPoint(x: point.x - 2, y: point.y + 8))
                 }
+            }
+            if condition == .snow {
+                context.fill(precipitation, with: .color(DynoPalette.ink.opacity(0.6)))
+            } else {
+                context.stroke(precipitation, with: .color(DynoPalette.ink.opacity(0.45)), style: .init(lineWidth: 1.3, lineCap: .round))
             }
         }
         if condition == .storm {

@@ -12,6 +12,7 @@ struct InstalledApp: Sendable {
     var changed: () -> Void = {}
     private var stamp: [String: Date] = [:]
     private var scanning = false
+    private var lastChecked = -Double.infinity
     private let folders: [String]
     nonisolated static let standardFolders = [
         "/Applications", "/System/Applications", "/System/Applications/Utilities", "/System/Library/CoreServices/Applications", NSHomeDirectory() + "/Applications", "/Applications/Utilities"
@@ -20,18 +21,30 @@ struct InstalledApp: Sendable {
 
     func refresh(force: Bool = false) {
         guard !scanning else { return }
-        let folders = folders
-        let current = Self.dates(folders)
-        guard force || current != stamp else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now - lastChecked > 3 else { return }
+        lastChecked = now
         scanning = true
-        stamp = current
+        let folders = folders, previous = stamp
         Task {
-            let found = await Task.detached(priority: .userInitiated) { Self.scan(folders) }.value
-            apps = found
+            let result = await Task.detached(priority: .utility) { () -> ([String: Date], [InstalledApp])? in
+                let current = Self.dates(folders)
+                guard force || current != previous else { return nil }
+                return (current, Self.scan(folders))
+            }.value
             scanning = false
+            guard let (current, found) = result else { return }
+            stamp = current
+            apps = found
             changed()
-            // Draw the icons ahead of time, a few at a time, so the first search does not have to.
-            for app in found { _ = IconCache.shared.icon(for: app.path); await Task.yield() }
+            // Warm icons gently in small batches so opening or scrolling never contends with icon decoding.
+            let paths = found.map(\.path)
+            Task(priority: .utility) { @MainActor in
+                for (index, path) in paths.enumerated() {
+                    _ = IconCache.shared.icon(for: path)
+                    if index % 8 == 7 { try? await Task.sleep(for: .milliseconds(12)) }
+                }
+            }
         }
     }
     nonisolated private static func dates(_ folders: [String]) -> [String: Date] {

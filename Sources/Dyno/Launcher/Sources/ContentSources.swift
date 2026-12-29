@@ -222,15 +222,18 @@ extension Color {
     func sections(for query: String) -> [LauncherSection] {
         let search = SearchQuery(query)
         guard !search.isEmpty else {
-            let recent = services.library.usage.frequent().lazy.compactMap { self.positions[$0] }.prefix(columns).map { self.items[$0] }
+            let recent = services.library.frequent().lazy.compactMap { self.positions[$0] }.prefix(columns).map { self.items[$0] }
             // The same emoji may not appear twice under one identifier, so the used ones get their own.
             return [LauncherSection(title: "Often used", items: recent.map { var copy = $0; copy.id = "used:" + $0.id; return copy })] + groups
         }
-        let boosts = services.library.usage.boosts(for: query)
+        let boosts = services.library.boosts(for: query)
         var matches: [(index: Int, score: Double)] = []
-        for (index, symbol) in SymbolCatalog.all.enumerated() {
-            guard let score = search.score(symbol.search).map({ $0 + boosts[items[index].id] }), score > 0.4 else { continue }
-            matches.append((index, score))
+        matches.reserveCapacity(64)
+        let all = SymbolCatalog.all
+        for index in all.indices {
+            guard let base = search.score(all[index].search) else { continue }
+            let score = base + boosts[items[index].id]
+            if score > 0.4 { matches.append((index, score)) }
         }
         // Equal scores keep the order of the catalogue.
         return [LauncherSection(title: "Results", items: matches.sorted { ($0.score, $1.index) > ($1.score, $0.index) }.prefix(110).map { items[$0.index] })]

@@ -12,21 +12,41 @@ public struct SearchText: Sendable {
     public init(_ text: String) {
         var letters: [UInt16] = []
         var starts: [Bool] = []
+        var present: UInt64 = 0
         var previousWasSeparator = true
         var previousWasLower = false
-        for character in text.folding(options: .diacriticInsensitive, locale: nil) {
-            let separator = !(character.isLetter || character.isNumber)
-            let upper = character.isUppercase
-            for (index, unit) in character.lowercased().utf16.enumerated() {
+        let utf8 = text.utf8
+        if utf8.allSatisfy({ $0 < 128 }) {
+            letters.reserveCapacity(utf8.count)
+            starts.reserveCapacity(utf8.count)
+            for byte in utf8 {
+                let isUpper = byte >= 65 && byte <= 90
+                let isLower = byte >= 97 && byte <= 122
+                let isDigit = byte >= 48 && byte <= 57
+                let separator = !(isUpper || isLower || isDigit)
+                let unit = UInt16(isUpper ? byte + 32 : byte)
                 letters.append(unit)
-                starts.append(index == 0 && !separator && (previousWasSeparator || (upper && previousWasLower)))
+                starts.append(!separator && (previousWasSeparator || (isUpper && previousWasLower)))
+                present |= 1 << UInt64(unit & 63)
+                previousWasSeparator = separator
+                previousWasLower = isLower
             }
-            previousWasSeparator = separator
-            previousWasLower = character.isLowercase
+        } else {
+            for character in text.folding(options: .diacriticInsensitive, locale: nil) {
+                let separator = !(character.isLetter || character.isNumber)
+                let upper = character.isUppercase
+                for (index, unit) in character.lowercased().utf16.enumerated() {
+                    letters.append(unit)
+                    starts.append(index == 0 && !separator && (previousWasSeparator || (upper && previousWasLower)))
+                    present |= 1 << UInt64(unit & 63)
+                }
+                previousWasSeparator = separator
+                previousWasLower = character.isLowercase
+            }
         }
         self.letters = letters
         wordStart = starts
-        present = Self.bits(letters)
+        self.present = present
     }
 }
 
@@ -161,23 +181,41 @@ public struct UsageRanking: Codable, Equatable, Sendable {
 
     /// What use adds to the score of each item, between 0 and 0.35. Items that were never used are missing and count as 0.
     public struct Boosts: Sendable {
-        fileprivate var values: [String: Double] = [:]
-        public subscript(id: String) -> Double { values[id] ?? 0 }
+        fileprivate var base: [String: Double]
+        fileprivate var extra: [String: Double]
+        public init(base: [String: Double] = [:], extra: [String: Double] = [:]) {
+            self.base = base
+            self.extra = extra
+        }
+        public subscript(id: String) -> Double { (base[id] ?? 0) + (extra[id] ?? 0) }
+    }
+    /// Base per-item usage boosts (14-day half-life), safe to cache across keystrokes.
+    public func baseBoosts(at now: Date = Date()) -> [String: Double] {
+        var values: [String: Double] = [:]
+        values.reserveCapacity(items.count)
+        for (id, use) in items { values[id] = 0.12 * (1 - exp(-Self.faded(use, at: now) / 4)) }
+        return values
+    }
+    /// Query-specific learned boosts combined with precomputed base boosts so typing never recomputes 500 exponentials.
+    public func boosts(for query: String, base: [String: Double], at now: Date = Date()) -> Boosts {
+        let query = Self.normalized(query)
+        guard !query.isEmpty, !choices.isEmpty else { return Boosts(base: base) }
+        var learned: [String: Double] = [:]
+        let same = choices[query]
+        for (letters, options) in choices where letters.hasPrefix(query) {
+            if letters == query { continue }
+            for (id, use) in options where same?[id] == nil {
+                learned[id] = max(learned[id] ?? 0, 0.1 * (1 - exp(-Self.faded(use, at: now))))
+            }
+        }
+        if let same {
+            for (id, use) in same { learned[id] = 0.23 * (1 - exp(-Self.faded(use, at: now))) }
+        }
+        return Boosts(base: base, extra: learned)
     }
     /// General use counts for little; the same choice for the same letters counts for much.
     public func boosts(for query: String, at now: Date = Date()) -> Boosts {
-        var result = Boosts()
-        for (id, use) in items { result.values[id] = 0.12 * (1 - exp(-Self.faded(use, at: now) / 4)) }
-        let query = Self.normalized(query)
-        guard !query.isEmpty else { return result }
-        var learned: [String: Double] = [:]
-        let same = choices[query] ?? [:]
-        for (letters, options) in choices where letters.hasPrefix(query) {
-            for (id, use) in options where same[id] == nil { learned[id] = max(learned[id] ?? 0, 0.1 * (1 - exp(-Self.faded(use, at: now)))) }
-        }
-        for (id, use) in same { learned[id] = 0.23 * (1 - exp(-Self.faded(use, at: now))) }
-        for (id, value) in learned { result.values[id, default: 0] += value }
-        return result
+        boosts(for: query, base: baseBoosts(at: now), at: now)
     }
 
     /// Most used first, for the empty query.

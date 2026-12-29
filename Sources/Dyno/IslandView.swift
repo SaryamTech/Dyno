@@ -11,7 +11,6 @@ enum IslandMotion {
 struct IslandView: View {
     @Environment(\.dynoAccent) private var theme
     @EnvironmentObject private var store: DynoStore
-    @EnvironmentObject private var media: MediaService
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.launcher) private var launcher
     @State private var dropTargeted = false
@@ -58,8 +57,10 @@ struct IslandView: View {
         .background { DynoBackdrop(outline: silhouette, notch: store.metrics.notchWidth > 0 ? store.metrics.headerHeight : 0) }
         .contentShape(silhouette)
         .overlay {
-            silhouette.fill(accent.opacity(dropTargeted ? 0.08 : 0))
-                .allowsHitTesting(false)
+            if dropTargeted {
+                silhouette.fill(accent.opacity(0.08))
+                    .allowsHitTesting(false)
+            }
         }
         .tint(theme.color)
         .font(.system(size: 14))
@@ -102,6 +103,7 @@ struct IslandView: View {
     private func headerContent(_ metrics: IslandHeaderContentMetrics) -> some View {
         ZStack(alignment: .trailing) {
             Button {
+                if let click = NSApp.currentEvent, click.type == .leftMouseUp { click.window?.makeFirstResponder(nil) }
                 store.expanded.toggle()
             } label: {
                 HStack(spacing: 0) {
@@ -110,15 +112,7 @@ struct IslandView: View {
                             Text(store.needsOnboarding ? "Dyno" : store.tab == .overview ? (store.showingControls ? "Controls" : "At a glance") : store.tab.title)
                                 .font(.system(size: 12, weight: .medium)).foregroundStyle(DynoPalette.secondary)
                         } else {
-                            if store.nextTimer == nil, !store.state.focus.clock.isRunning, media.track == nil {
-                                DynoLogoView(animated: store.hovering)
-                                    .frame(width: metrics.symbolSize * 1.15, height: metrics.symbolSize * 1.15)
-                                    .frame(width: metrics.symbolSize, height: metrics.symbolSize)
-                            } else {
-                                Image(systemName: store.nextTimer != nil ? "timer" : store.state.focus.clock.isRunning ? "circle.dotted" : "music.note")
-                                    .font(.system(size: 13 * metrics.scale, weight: .medium)).foregroundStyle(accent.opacity(0.8))
-                                    .frame(width: metrics.symbolSize, height: metrics.symbolSize)
-                            }
+                            CollapsedHeaderLeading(metrics: metrics, accent: accent)
                         }
                     }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     Color.clear.frame(width: store.metrics.notchWidth)
@@ -126,48 +120,23 @@ struct IslandView: View {
                         if store.expanded {
                             Image(systemName: "chevron.up").font(.system(size: 11, weight: .semibold)).foregroundStyle(DynoPalette.secondary)
                                 .frame(width: 30, height: 20)
-                                .overlay { if headerFocused { headerFocusCue } }
+                                .overlay { if headerFocused, store.expanded { headerFocusCue } }
                                 .padding(.trailing, -10)
-                        } else if let timer = store.nextTimer {
-                            HStack(spacing: 4 * metrics.scale) {
-                                Image(systemName: "timer").font(.system(size: 12 * metrics.scale))
-                                Text(clockText(timer.remaining(at: store.now))).font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced))
-                                    .lineLimit(1).minimumScaleFactor(0.85)
-                            }.foregroundStyle(accent).frame(height: metrics.symbolSize)
-                        } else if store.state.focus.clock.isRunning {
-                            Text(clockText(store.state.focus.clock.remaining(at: store.now)))
-                                .font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced)).foregroundStyle(accent)
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                        } else if media.track != nil {
-                            Color.clear.frame(width: metrics.playbackWidth, height: metrics.height).accessibilityHidden(true)
                         } else {
-                            Color.clear.frame(height: 1).accessibilityHidden(true)
+                            CollapsedHeaderTrailing(metrics: metrics, accent: accent)
                         }
                     }.frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.horizontal, metrics.horizontalInset)
                 .frame(height: metrics.height)
                 .contentShape(Rectangle())
-                .overlay { if headerFocused, !store.expanded { headerFocusCue.padding(.horizontal, shoulder + 5).padding(.vertical, 5) } }
             }
             // Its focus cue sits inside the island. A ring around this full-width button would be cut off at the window edges.
             .buttonStyle(.plain)
             .focused($headerFocused)
             .accessibilityLabel(store.expanded ? "Collapse Dyno" : "Expand Dyno")
-            if !store.expanded, store.nextTimer == nil, !store.state.focus.clock.isRunning, let track = media.track {
-                Button { Task { await media.command("toggle") } } label: {
-                    Image(systemName: track.playbackActionSymbol)
-                        .font(.system(size: 13 * metrics.scale, weight: .semibold))
-                        .foregroundStyle(theme.color)
-                        .frame(width: metrics.playbackWidth, height: metrics.height)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(DynoPlainButtonStyle())
-                .disabled(!media.connected || media.busy)
-                .help(track.playbackActionLabel)
-                .accessibilityLabel(track.playbackActionLabel)
-                .accessibilityValue(track.playbackStateLabel)
-                .padding(.trailing, metrics.playbackTrailingInset)
+            if !store.expanded {
+                CollapsedHeaderPlaybackButton(metrics: metrics)
             }
         }
         .frame(height: metrics.height)
@@ -246,5 +215,72 @@ struct IslandTabBar: View {
                 .help(tab.title)
             }
         }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14).focusSection()
+    }
+}
+
+/// Only instantiated while the island is closed, so 1 Hz playback progress updates never re-evaluate the expanded island.
+private struct CollapsedHeaderLeading: View {
+    @EnvironmentObject private var store: DynoStore
+    @EnvironmentObject private var media: MediaService
+    let metrics: IslandHeaderContentMetrics
+    let accent: Color
+    var body: some View {
+        if store.nextTimer == nil, !store.state.focus.clock.isRunning, media.track == nil {
+            DynoLogoView(animated: store.hovering)
+                .frame(width: metrics.symbolSize * 1.15, height: metrics.symbolSize * 1.15)
+                .frame(width: metrics.symbolSize, height: metrics.symbolSize)
+        } else {
+            Image(systemName: store.nextTimer != nil ? "timer" : store.state.focus.clock.isRunning ? "circle.dotted" : "music.note")
+                .font(.system(size: 13 * metrics.scale, weight: .medium)).foregroundStyle(accent.opacity(0.8))
+                .frame(width: metrics.symbolSize, height: metrics.symbolSize)
+        }
+    }
+}
+
+private struct CollapsedHeaderTrailing: View {
+    @EnvironmentObject private var store: DynoStore
+    @EnvironmentObject private var media: MediaService
+    let metrics: IslandHeaderContentMetrics
+    let accent: Color
+    var body: some View {
+        if let timer = store.nextTimer {
+            HStack(spacing: 4 * metrics.scale) {
+                Image(systemName: "timer").font(.system(size: 12 * metrics.scale))
+                Text(clockText(timer.remaining(at: store.now))).font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced))
+                    .lineLimit(1).minimumScaleFactor(0.85)
+            }.foregroundStyle(accent).frame(height: metrics.symbolSize)
+        } else if store.state.focus.clock.isRunning {
+            Text(clockText(store.state.focus.clock.remaining(at: store.now)))
+                .font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced)).foregroundStyle(accent)
+                .lineLimit(1).minimumScaleFactor(0.85)
+        } else if media.track != nil {
+            Color.clear.frame(width: metrics.playbackWidth, height: metrics.height).accessibilityHidden(true)
+        } else {
+            Color.clear.frame(height: 1).accessibilityHidden(true)
+        }
+    }
+}
+
+private struct CollapsedHeaderPlaybackButton: View {
+    @Environment(\.dynoAccent) private var theme
+    @EnvironmentObject private var store: DynoStore
+    @EnvironmentObject private var media: MediaService
+    let metrics: IslandHeaderContentMetrics
+    var body: some View {
+        if store.nextTimer == nil, !store.state.focus.clock.isRunning, let track = media.track {
+            Button { Task { await media.command("toggle") } } label: {
+                Image(systemName: track.playbackActionSymbol)
+                    .font(.system(size: 13 * metrics.scale, weight: .semibold))
+                    .foregroundStyle(theme.color)
+                    .frame(width: metrics.playbackWidth, height: metrics.height)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DynoPlainButtonStyle())
+            .disabled(!media.connected || media.busy)
+            .help(track.playbackActionLabel)
+            .accessibilityLabel(track.playbackActionLabel)
+            .accessibilityValue(track.playbackStateLabel)
+            .padding(.trailing, metrics.playbackTrailingInset)
+        }
     }
 }

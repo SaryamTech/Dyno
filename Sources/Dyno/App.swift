@@ -110,7 +110,7 @@ import SwiftUI
     }
     func applicationWillTerminate(_ notification: Notification) {
         guard store != nil else { return }
-        store.save()
+        store.saveNow()
         store.media.disconnect()
         launcher.stop()
         island.close()

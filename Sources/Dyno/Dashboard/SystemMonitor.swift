@@ -27,20 +27,39 @@ import Network
     private var counters: (value: NetworkCounters, at: TimeInterval)?
     private var stoppedAt = -Double.infinity
     private var storageCheckedAt = -Double.infinity
+    private var sampling = false
+    private let sampleQueue = DispatchQueue(label: "com.Saryam.Dyno.monitor", qos: .utility)
     private var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     func start() {
         guard !isRunning else { return }
         isRunning = true
-        // A graph must not join two moments that are far apart.
-        if uptime - stoppedAt > 3 {
-            ticks = Self.readTicks()
-            counters = Self.readCounters().map { ($0, uptime) }
+        let reset = uptime - stoppedAt > 3
+        if reset {
             reading = Reading(storage: reading.storage, connection: reading.connection)
         }
-        var first = reading
-        addMemory(to: &first)
-        reading = first
+        // Take the initial baseline + memory sample off the main thread so opening the island never blocks on sysctl/mach calls.
+        let nowUptime = uptime
+        sampleQueue.async { [weak self] in
+            let initialTicks = reset ? Self.readTicks() : nil
+            let initialCounters = reset ? Self.readCounters() : nil
+            let memory = Self.readMemory()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.isRunning else { return }
+                    if reset {
+                        self.ticks = initialTicks
+                        self.counters = initialCounters.map { ($0, nowUptime) }
+                    }
+                    if let memory {
+                        var first = self.reading
+                        first.memory = memory
+                        first.memoryHistory.append(memory.fraction)
+                        self.reading = first
+                    }
+                }
+            }
+        }
         checkStorage()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.sample() } }
         timer.tolerance = 0.1
@@ -51,9 +70,9 @@ import Network
         let path = NWPathMonitor()
         path.pathUpdateHandler = { [weak self] path in
             let name = path.status != .satisfied ? "Offline" : path.usesInterfaceType(.wifi) ? "Wi-Fi" : path.usesInterfaceType(.wiredEthernet) ? "Ethernet" : "Network"
-            Task { @MainActor in if self?.reading.connection != name { self?.reading.connection = name } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { if self?.reading.connection != name { self?.reading.connection = name } } }
         }
-        path.start(queue: .global(qos: .utility))
+        path.start(queue: sampleQueue)
         self.path = path
     }
 
@@ -66,29 +85,43 @@ import Network
     }
 
     private func sample() {
-        guard isRunning else { return }
-        var new = reading
-        if let now = Self.readTicks() {
-            if let ticks, let usage = now.usage(since: ticks) { new.cpu = usage; new.cpuHistory.append(usage.total) }
-            ticks = now
-        }
-        addMemory(to: &new)
-        if let now = Self.readCounters() {
-            let time = uptime
-            if let counters {
-                let rate = now.rate(since: counters.value, seconds: time - counters.at)
-                new.received = rate.received; new.sent = rate.sent
-            }
-            counters = (now, time)
-        }
-        reading = new
+        guard isRunning, !sampling else { return }
+        sampling = true
         checkStorage()
-    }
-
-    private func addMemory(to reading: inout Reading) {
-        guard let memory = Self.readMemory() else { return }
-        reading.memory = memory
-        reading.memoryHistory.append(memory.fraction)
+        sampleQueue.async { [weak self] in
+            let nowTicks = Self.readTicks()
+            let memory = Self.readMemory()
+            let nowCounters = Self.readCounters()
+            let time = ProcessInfo.processInfo.systemUptime
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.sampling = false
+                    guard self.isRunning else { return }
+                    var new = self.reading
+                    if let nowTicks {
+                        if let prev = self.ticks, let usage = nowTicks.usage(since: prev) {
+                            new.cpu = usage
+                            new.cpuHistory.append(usage.total)
+                        }
+                        self.ticks = nowTicks
+                    }
+                    if let memory {
+                        new.memory = memory
+                        new.memoryHistory.append(memory.fraction)
+                    }
+                    if let nowCounters {
+                        if let prev = self.counters {
+                            let rate = nowCounters.rate(since: prev.value, seconds: time - prev.at)
+                            new.received = rate.received
+                            new.sent = rate.sent
+                        }
+                        self.counters = (nowCounters, time)
+                    }
+                    if new != self.reading { self.reading = new }
+                }
+            }
+        }
     }
 
     private func checkStorage() {
@@ -106,7 +139,7 @@ import Network
 
     // MARK: Kernel readings
 
-    static func readTicks() -> CPUTicks? {
+    nonisolated static func readTicks() -> CPUTicks? {
         var info = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -116,7 +149,7 @@ import Network
         return CPUTicks(user: info.cpu_ticks.0, system: info.cpu_ticks.1, idle: info.cpu_ticks.2, nice: info.cpu_ticks.3)
     }
 
-    static func readMemory() -> MemoryUsage? {
+    nonisolated static func readMemory() -> MemoryUsage? {
         var info = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride)
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -135,30 +168,8 @@ import Network
     }
 
     /// Adds up the Mac's own interfaces (en…). VPN tunnels run on top of these and would be counted twice.
-    static func readCounters() -> NetworkCounters? {
-        var query: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
-        var length = 0
-        guard sysctl(&query, UInt32(query.count), nil, &length, nil, 0) == 0, length > 0 else { return nil }
-        var buffer = [UInt8](repeating: 0, count: length)
-        guard sysctl(&query, UInt32(query.count), &buffer, &length, nil, 0) == 0 else { return nil }
-        var total = NetworkCounters(received: 0, sent: 0)
-        buffer.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset + MemoryLayout<if_msghdr>.size <= length {
-                let header = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
-                guard header.ifm_msglen > 0 else { break }
-                if Int32(header.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= length {
-                    let message = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
-                    if if_indextoname(UInt32(message.ifm_index), &name) != nil, String(cString: name).hasPrefix("en") {
-                        total.received &+= message.ifm_data.ifi_ibytes
-                        total.sent &+= message.ifm_data.ifi_obytes
-                    }
-                }
-                offset += Int(header.ifm_msglen)
-            }
-        }
-        return total
+    nonisolated static func readCounters() -> NetworkCounters? {
+        InterfaceNameCache.shared.readCounters()
     }
 
     #if DYNO_HOSTED
@@ -179,4 +190,50 @@ import Network
         reading = new
     }
     #endif
+}
+
+private final class InterfaceNameCache: @unchecked Sendable {
+    static let shared = InterfaceNameCache()
+    private let lock = NSLock()
+    private var cache: [UInt32: Bool] = [:]
+    private var buffer: [UInt8] = []
+
+    func isEn(_ index: UInt32) -> Bool {
+        if let cached = cache[index] { return cached }
+        var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE))
+        let match = if_indextoname(index, &name) != nil && name[0] == CChar(UInt8(ascii: "e")) && name[1] == CChar(UInt8(ascii: "n"))
+        cache[index] = match
+        return match
+    }
+
+    func readCounters() -> NetworkCounters? {
+        lock.withLock {
+            var query: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+            var length = buffer.count
+            if length == 0 || sysctl(&query, UInt32(query.count), &buffer, &length, nil, 0) != 0 {
+                length = 0
+                guard sysctl(&query, UInt32(query.count), nil, &length, nil, 0) == 0, length > 0 else { return nil }
+                if buffer.count < length + 4096 { buffer = [UInt8](repeating: 0, count: length + 4096) }
+                length = buffer.count
+                guard sysctl(&query, UInt32(query.count), &buffer, &length, nil, 0) == 0 else { return nil }
+            }
+            var total = NetworkCounters(received: 0, sent: 0)
+            buffer.withUnsafeBytes { bytes in
+                var offset = 0
+                while offset + MemoryLayout<if_msghdr>.size <= length {
+                    let header = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
+                    guard header.ifm_msglen > 0 else { break }
+                    if Int32(header.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= length {
+                        let message = bytes.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
+                        if isEn(UInt32(message.ifm_index)) {
+                            total.received &+= message.ifm_data.ifi_ibytes
+                            total.sent &+= message.ifm_data.ifi_obytes
+                        }
+                    }
+                    offset += Int(header.ifm_msglen)
+                }
+            }
+            return total
+        }
+    }
 }

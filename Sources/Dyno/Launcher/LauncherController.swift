@@ -5,9 +5,11 @@ import SwiftUI
 final class LauncherPanel: CuedPanel {
     var handleKey: (NSEvent) -> Bool = { _ in false }
     var modifiersChanged: (NSEvent.ModifierFlags) -> Void = { _ in }
+    var onScroll: (TimeInterval) -> Void = { _ in }
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, !isComposing, handleKey(event) { return }
         if event.type == .flagsChanged { modifiersChanged(event.modifierFlags) }
+        if event.type == .scrollWheel { onScroll(event.timestamp) }
         super.sendEvent(event)
     }
     /// Keys with Command come here first. Without this the buttons of a page and Dyno’s menus would take them.
@@ -54,12 +56,18 @@ final class LauncherPanel: CuedPanel {
         panel.delegate = self
         panel.handleKey = { [weak self] in self?.model.handle($0) ?? false }
         panel.modifiersChanged = { [weak self] in self?.model.modifiersChanged($0) }
+        panel.onScroll = { [weak self] in self?.model.didScroll(at: $0) }
         model.announce = { [panel] text in
             guard NSWorkspace.shared.isVoiceOverEnabled else { return }
             NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
-        let view = NSHostingView(rootView: DynoThemedRoot { LauncherView(model: model) }.environmentObject(store))
+        let view = NSHostingView(rootView: DynoThemedRoot(theme: store.theme) { LauncherView(model: model, clipsOuter: false) }.environmentObject(store))
         view.sizingOptions = []
+        view.focusRingType = .none
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 24
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
         panel.contentView = view
         model.hide = { [weak self] in self?.hide(keepingPages: false) }
         model.putAside = { [weak self] in self?.hide() }
@@ -71,7 +79,8 @@ final class LauncherPanel: CuedPanel {
     func toggle() { if panel.isVisible, panel.isKeyWindow { hide() } else { show() } }
     /// Opens with the page that was open a moment ago, or with the first page for something new.
     func show(_ tab: LauncherTab? = nil, fresh: Bool = false) {
-        panel.appearance = store.state.preferences.appearance.nsAppearance
+        let wanted = store.state.preferences.appearance.nsAppearance
+        if panel.appearance?.name != wanted?.name { panel.appearance = wanted }
         if !panel.isVisible {
             willShow()
             finishHiding()
@@ -97,23 +106,25 @@ final class LauncherPanel: CuedPanel {
         fading?.cancel()
         fading = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            if !Task.isCancelled { self?.finishHiding() }
+            if !Task.isCancelled { self?.finishHiding(prewarm: true) }
         }
     }
     /// Clears up once nothing of it can be seen.
-    private func finishHiding() {
+    private func finishHiding(prewarm: Bool = false) {
         guard let fading else { return }
         fading.cancel()
         self.fading = nil
         model.didHide(keepingPages: keepsPages)
+        if prewarm, model.pages.isEmpty { model.prewarmHome() }
         guard !model.pages.isEmpty else { return }
         forgetting = Task { [weak self, patience] in
             try? await Task.sleep(for: patience)
-            if !Task.isCancelled { self?.model.startOver() }
+            if !Task.isCancelled { self?.model.startOver(); self?.model.prewarmHome() }
         }
     }
     private func setMotion() {
-        panel.animationBehavior = store.state.preferences.reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
+        let wanted: NSWindow.AnimationBehavior = store.state.preferences.reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? .none : .utilityWindow
+        if panel.animationBehavior != wanted { panel.animationBehavior = wanted }
     }
     func windowDidResignKey(_ notification: Notification) {
         guard !holdOpen else { return }
@@ -137,7 +148,11 @@ final class LauncherPanel: CuedPanel {
         let area = screen.visibleFrame
         let height = min(Self.size.height, area.height - 24), width = min(Self.size.width, area.width - 24)
         let top = area.maxY - max(12, (area.height - height) * 0.32)
-        panel.setFrame(CGRect(x: (area.midX - width / 2).rounded(), y: (top - height).rounded(), width: width, height: height), display: true)
+        let target = CGRect(x: (area.midX - width / 2).rounded(), y: (top - height).rounded(), width: width, height: height)
+        if panel.frame != target {
+            panel.setFrame(target, display: false)
+            panel.invalidateShadow()
+        }
     }
 }
 
@@ -161,11 +176,17 @@ final class LauncherPanel: CuedPanel {
             return panel
         }()
         self.panel = panel
-        let view = NSHostingView(rootView: DynoThemedRoot { NoticeView(text: text) }.environmentObject(store))
-        panel.appearance = store.state.preferences.appearance.nsAppearance
+        let view = NSHostingView(rootView: DynoThemedRoot(theme: store.theme) { NoticeView(text: text) }.environmentObject(store))
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 20
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        let wanted = store.state.preferences.appearance.nsAppearance
+        if panel.appearance?.name != wanted?.name { panel.appearance = wanted }
         panel.contentView = view
         let size = view.fittingSize
         panel.setFrame(CGRect(x: (screen.frame.midX - size.width / 2).rounded(), y: screen.visibleFrame.minY + 72, width: size.width, height: size.height), display: true)
+        panel.invalidateShadow()
         panel.orderFrontRegardless()
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         task?.cancel()

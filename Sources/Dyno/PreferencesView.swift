@@ -139,6 +139,7 @@ struct PreferencesView: View {
             }
         }
         .font(.system(size: 13))
+        .onAppear { store.refreshLoginStatus() }
         .sheet(item: $legalDocument) { LegalDocumentView(document: $0) }
         .confirmationDialog("Delete all completed focus session history?", isPresented: $clearHistory) {
             Button("Delete history", role: .destructive) { store.clearFocusHistory() }

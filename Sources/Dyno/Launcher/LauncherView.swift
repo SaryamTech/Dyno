@@ -3,11 +3,30 @@ import DynoCore
 import SwiftUI
 
 struct LauncherView: View {
+    let model: LauncherModel
+    /// False when hosted inside `LauncherController`, whose `NSHostingView` backing layer clips cleanly at 24pt continuous corners without adding a mask layer over `HostingScrollView`.
+    var clipsOuter = true
+    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+
+    var body: some View {
+        let content = LauncherBody(model: model)
+            // Every control of a page looks like Dyno’s own unless it says otherwise, and draws its own focus cue.
+            .buttonStyle(DynoButtonStyle()).focusEffectDisabled()
+            .font(.system(size: 13))
+        ZStack {
+            DynoBackdrop(outline: shape)
+            if clipsOuter { content.clipShape(shape) } else { content }
+        }
+        .overlay(shape.strokeBorder(DynoPalette.ink.opacity(0.13)).allowsHitTesting(false))
+    }
+}
+
+/// Observes `LauncherModel` inside the static glass shell so typing, scrolling and selection changes never re-evaluate `DynoBackdrop`.
+private struct LauncherBody: View {
     @ObservedObject var model: LauncherModel
     @Environment(\.dynoAccent) private var accent
     @Environment(\.dynoReducesMotion) private var reducesMotion
     private var motion: Animation? { reducesMotion ? nil : .spring(response: 0.26, dampingFraction: 0.9) }
-    private let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
     @Namespace private var tabs
 
     var body: some View {
@@ -35,12 +54,6 @@ struct LauncherView: View {
         .overlay { if let action = model.confirming { ConfirmationCard(action: action, model: model).transition(.opacity) } }
         .animation(motion, value: model.drawer != nil)
         .animation(motion, value: model.confirming != nil)
-        // Every control of a page looks like Dyno’s own unless it says otherwise, and draws its own focus cue.
-        .buttonStyle(DynoButtonStyle()).focusEffectDisabled()
-        .clipShape(shape)
-        .background { DynoBackdrop(outline: shape) }
-        .overlay(shape.strokeBorder(DynoPalette.ink.opacity(0.13)).allowsHitTesting(false))
-        .font(.system(size: 13))
     }
 
     // MARK: Search line
@@ -135,34 +148,44 @@ private struct ResultsView: View, Equatable {
         LazyVStack(alignment: .leading, spacing: 1) {
             ForEach(model.sections) { section in
                 if !section.title.isEmpty { heading(section.title) }
-                ForEach(section.rows(of: 1)) { row in if let item = row.items.first { listRow(item) } }
+                ForEach(section.items.indices, id: \.self) { index in
+                    let item = section.items[index]
+                    LauncherListRow(
+                        item: item,
+                        selected: item.id == selection,
+                        number: model.number(of: item.id),
+                        accent: accent,
+                        choose: model.choose,
+                        hover: { model.pointer(over: $0) }
+                    )
+                    .equatable()
+                    .id("\(section.id):\(index)")
+                }
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
     }
-    private func listRow(_ item: LauncherItem) -> some View {
-        let selected = item.id == model.selection
-        return Button { model.choose(item.id) } label: { LauncherRow(item: item, selected: selected, number: model.number(of: item.id)) }
-            .buttonStyle(RowButtonStyle()).focusable(false).onContinuousHover { if case .active = $0 { model.pointer(over: item.id) } }
-            .accessibilityLabel([item.title, item.subtitle].filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityValue(([item.kind] + item.marks).filter { !$0.isEmpty }.joined(separator: ", "))
-            .accessibilityHint(selected ? "Command-K shows all actions." : "")
-            .accessibilityAddTraits(selected ? .isSelected : [])
-    }
     private func grid(_ columns: Int) -> some View {
-        LazyVStack(alignment: .leading, spacing: 4) {
+        let rowWidth = (model.detail == nil ? LauncherController.size.width : LauncherController.size.width - 341) - 28
+        let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
+        return LazyVStack(alignment: .leading, spacing: 4) {
             ForEach(model.sections) { section in
                 if !section.title.isEmpty { heading(section.title) }
                 if section.isText {
-                    ForEach(section.rows(of: columns)) { row in
-                        SymbolRow(items: row.items, columns: columns, selection: row.items.firstIndex { $0.id == model.selection }, accent: accent, choose: model.choose) { model.pointer(over: $0) }.equatable()
+                    let count = section.items.count
+                    ForEach(0..<((count + columns - 1) / columns), id: \.self) { rowIndex in
+                        let start = rowIndex * columns
+                        let slice = section.items[start..<min(count, start + columns)]
+                        SymbolRow(items: slice, columns: columns, width: rowWidth, selection: slice.firstIndex { $0.id == selection }, accent: accent, voiceOver: voiceOver, choose: model.choose) { model.pointer(over: $0) }
+                            .equatable()
+                            .id("\(section.id):\(start)")
                     }
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: columns), spacing: 4) {
                         ForEach(section.items) { item in
-                            Button { model.choose(item.id) } label: { LauncherTile(item: item, selected: item.id == model.selection) }
+                            Button { model.choose(item.id) } label: { LauncherTile(item: item, selected: item.id == selection) }
                                 .buttonStyle(RowButtonStyle()).focusable(false).onHover { if $0 { model.pointer(over: item.id) } }
-                                .help(item.title).accessibilityLabel(item.title).accessibilityAddTraits(item.id == model.selection ? .isSelected : [])
+                                .help(item.title).accessibilityLabel(item.title).accessibilityAddTraits(item.id == selection ? .isSelected : [])
                         }
                     }
                 }
@@ -172,8 +195,12 @@ private struct ResultsView: View, Equatable {
     }
     /// The view to scroll to: the row, or the row of tiles the item is in.
     private func anchor(for id: String) -> String {
-        guard let columns = model.source?.columns, let section = model.sections.first(where: { $0.items.contains { $0.id == id } }), columns == 1 || section.isText else { return id }
-        return section.rows(of: columns).first { $0.items.contains { $0.id == id } }?.id ?? id
+        guard let columns = model.source?.columns,
+              let section = model.sections.first(where: { $0.items.contains { $0.id == id } }),
+              columns == 1 || section.isText,
+              let itemIndex = section.items.firstIndex(where: { $0.id == id }) else { return id }
+        let start = (itemIndex / columns) * columns
+        return "\(section.id):\(start)"
     }
     private func heading(_ title: String) -> some View {
         Text(title.uppercased()).font(.system(size: 10.5, weight: .semibold, design: .rounded)).tracking(1.4).foregroundStyle(DynoPalette.secondary)
@@ -237,17 +264,36 @@ private struct PageSlide: ViewModifier {
     }
 }
 
-private struct LauncherRow: View {
+private struct LauncherListRow: View, Equatable {
     let item: LauncherItem
     let selected: Bool
     let number: Int?
+    let accent: DynoAccentTheme
+    let choose: (String) -> Void
+    let hover: (String) -> Void
+
+    static func == (old: LauncherListRow, new: LauncherListRow) -> Bool {
+        old.selected == new.selected && old.number == new.number && old.accent == new.accent
+            && old.item.id == new.item.id && old.item.title == new.item.title && old.item.subtitle == new.item.subtitle
+            && old.item.kind == new.item.kind && old.item.marks == new.item.marks
+            && old.item.answer == new.item.answer && old.item.icon == new.item.icon
+    }
     var body: some View {
-        Group { if let answer = item.answer { large(answer) } else { row } }
-            .modifier(SelectionBackground(selected: selected))
+        Button { choose(item.id) } label: {
+            Group { if let answer = item.answer { large(answer) } else { row } }
+                .background(selected ? accent.color.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(alignment: .leading) { if selected { Capsule().fill(accent.color).frame(width: 3, height: 16).padding(.leading, 3) } }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(RowButtonStyle()).focusable(false).onHover { if $0 { hover(item.id) } }
+        .accessibilityLabel(item.subtitle.isEmpty ? item.title : "\(item.title), \(item.subtitle)")
+        .accessibilityValue(item.marks.isEmpty ? item.kind : ([item.kind] + item.marks).filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityHint(selected ? "Command-K shows all actions." : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
     private var row: some View {
         HStack(spacing: 10) {
-            LauncherIconView(icon: item.icon)
+            RowIconView(icon: item.icon, accent: accent)
             Text(item.title).font(.system(size: 13.5, weight: .medium)).lineLimit(1).layoutPriority(1)
             if !item.subtitle.isEmpty { Text(item.subtitle).font(.system(size: 12.5)).foregroundStyle(DynoPalette.secondary).lineLimit(1).truncationMode(.middle) }
             Spacer(minLength: 8)
@@ -268,6 +314,24 @@ private struct LauncherRow: View {
     }
 }
 
+private struct RowIconView: View {
+    let icon: LauncherIcon
+    let accent: DynoAccentTheme
+    var size: CGFloat = 24
+    var body: some View {
+        switch icon {
+        case .symbol(let name):
+            Image(systemName: name).font(.system(size: size * 0.54, weight: .medium)).foregroundStyle(accent.color).frame(width: size, height: size)
+                .background(accent.color.opacity(0.11), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+        case .file(let path): Image(nsImage: IconCache.shared.icon(for: path)).resizable().frame(width: size, height: size)
+        case .image(let image): Image(nsImage: image).resizable().aspectRatio(contentMode: .fit).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+        case .picture(let file): PictureView(file: file, pixels: 72).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+        case .text(let text): Text(text).font(.system(size: size * 0.8)).foregroundStyle(DynoPalette.ink).frame(width: size, height: size)
+        case .color(let color): Circle().fill(color).overlay(Circle().strokeBorder(DynoPalette.ink.opacity(0.2))).frame(width: size * 0.8, height: size * 0.8).frame(width: size, height: size)
+        }
+    }
+}
+
 private struct LauncherTile: View {
     @Environment(\.dynoAccent) private var accent
     let item: LauncherItem
@@ -283,10 +347,42 @@ private struct LauncherTile: View {
 
 extension LauncherSection {
     /// Only characters, which can be drawn a row at a time.
-    var isText: Bool { items.allSatisfy { if case .text = $0.icon { return true }; return false } }
+    var isText: Bool {
+        guard let first = items.first, case .text = first.icon else { return false }
+        return true
+    }
     struct Row: Identifiable { var id: String; var items: ArraySlice<LauncherItem> }
     func rows(of columns: Int) -> [Row] {
         stride(from: 0, to: items.count, by: columns).map { start in Row(id: "\(id):\(start)", items: items[start..<min(items.count, start + columns)]) }
+    }
+}
+
+/// Static emoji tiles drawn once per row without depending on selection or accent, so moving selection never re-rasterizes glyphs.
+private struct SymbolTilesCanvas: View, Equatable {
+    let items: ArraySlice<LauncherItem>
+    let columns: Int
+    let width: CGFloat
+    private let gap: CGFloat = 4
+
+    static func == (old: SymbolTilesCanvas, new: SymbolTilesCanvas) -> Bool {
+        old.columns == new.columns && old.width == new.width && old.items.elementsEqual(new.items) { $0.id == $1.id }
+    }
+    var body: some View {
+        Canvas { context, size in
+            let side = (size.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+            var tiles = Path()
+            for position in 0..<items.count {
+                let area = CGRect(x: (side + gap) * CGFloat(position), y: 0, width: side, height: 54)
+                tiles.addRoundedRect(in: area, cornerSize: CGSize(width: 12, height: 12), style: .continuous)
+            }
+            if !tiles.isEmpty { context.fill(tiles, with: .color(DynoPalette.surface)) }
+            for (position, index) in items.indices.enumerated() {
+                if case .text(let text) = items[index].icon {
+                    let x = (side + gap) * CGFloat(position) + side / 2
+                    context.draw(Text(text).font(.system(size: 28.8)).foregroundStyle(DynoPalette.ink), at: CGPoint(x: x, y: 27))
+                }
+            }
+        }
     }
 }
 
@@ -294,40 +390,47 @@ extension LauncherSection {
 private struct SymbolRow: View, Equatable {
     let items: ArraySlice<LauncherItem>
     let columns: Int
+    let width: CGFloat
     let selection: Int?
     let accent: DynoAccentTheme
+    let voiceOver: Bool
     let choose: (String) -> Void
     let hover: (String) -> Void
     private let gap: CGFloat = 4
 
     static func == (old: SymbolRow, new: SymbolRow) -> Bool {
-        old.selection == new.selection && old.columns == new.columns && old.accent == new.accent && old.items.elementsEqual(new.items) { $0.id == $1.id }
-    }
-    private func tile(_ position: Int, _ width: CGFloat) -> CGRect {
-        let side = (width - gap * CGFloat(columns - 1)) / CGFloat(columns)
-        return CGRect(x: (side + gap) * CGFloat(position), y: 0, width: side, height: 54)
+        old.selection == new.selection && old.columns == new.columns && old.width == new.width && old.accent == new.accent && old.voiceOver == new.voiceOver && old.items.elementsEqual(new.items) { $0.id == $1.id }
     }
     private func item(at x: CGFloat, _ width: CGFloat) -> String? {
         let index = items.startIndex + Int(x / ((width + gap) / CGFloat(columns)))
         return x >= 0 && items.indices.contains(index) ? items[index].id : nil
     }
     var body: some View {
-        GeometryReader { geometry in
-            Canvas { context, size in
-                for (position, index) in items.indices.enumerated() {
-                    let area = tile(position, size.width), shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    context.fill(shape.path(in: area), with: .color(index == selection ? accent.color.opacity(0.13) : DynoPalette.surface))
-                    if index == selection { context.stroke(shape.path(in: area.insetBy(dx: 0.75, dy: 0.75)), with: .color(accent.color), lineWidth: 1.5) }
-                    if case .text(let text) = items[index].icon { context.draw(Text(text).font(.system(size: 28.8)).foregroundStyle(DynoPalette.ink), at: CGPoint(x: area.midX, y: area.midY)) }
-                }
+        let side = (width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let row = ZStack(alignment: .topLeading) {
+            SymbolTilesCanvas(items: items, columns: columns, width: width).equatable()
+            if let selection {
+                let position = selection - items.startIndex
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(accent.color.opacity(0.13))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(accent.color, lineWidth: 1.5))
+                    .frame(width: side, height: 54)
+                    .offset(x: (side + gap) * CGFloat(position))
+                    .allowsHitTesting(false)
             }
-            .contentShape(Rectangle())
-            .gesture(SpatialTapGesture().onEnded { if let id = item(at: $0.location.x, geometry.size.width) { choose(id) } })
-            .onContinuousHover { phase in if case .active(let place) = phase, let id = item(at: place.x, geometry.size.width) { hover(id) } }
-            .accessibilityChildren {
+        }
+        .frame(height: 54)
+        .contentShape(Rectangle())
+        .gesture(SpatialTapGesture().onEnded { if let id = item(at: $0.location.x, width) { choose(id) } })
+        .onContinuousHover { phase in if case .active(let place) = phase, let id = item(at: place.x, width) { hover(id) } }
+
+        if voiceOver {
+            row.accessibilityChildren {
                 HStack { ForEach(items) { item in Button(item.title) { choose(item.id) }.accessibilityAddTraits(item.id == selection.map { items[$0].id } ? .isSelected : []) } }
             }
-        }.frame(height: 54)
+        } else {
+            row
+        }
     }
 }
 

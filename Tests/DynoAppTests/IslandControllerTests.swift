@@ -79,4 +79,25 @@ import DynoCore
         XCTAssertTrue(store.monitor.isRunning)
         store.expanded = false
     }
+    @MainActor func testOpeningAndClosingIslandLeavesNoFocusOutline() {
+        let (island, services) = island(), store = services.store
+        defer { island.close() }
+        UserDefaults.standard.setVolatileDomain(["AppleKeyboardUIMode": 2], forName: UserDefaults.argumentDomain)
+        island.show(.settings)
+        XCTAssertTrue(store.expanded)
+        XCTAssertTrue(island.panel.firstResponder === island.panel, "Opening does not auto-focus the header")
+        island.collapse()
+        XCTAssertFalse(store.expanded)
+        XCTAssertTrue(island.panel.firstResponder === island.panel, "Collapsing leaves nothing focused")
+    }
+    @MainActor func testSystemRefreshAsyncDoesNotBlockMainThread() async throws {
+        let service = SystemService()
+        let start = CFAbsoluteTimeGetCurrent()
+        var completed = false
+        service.refreshAsync(includeBluetooth: false) { completed = true }
+        let mainThreadMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        XCTAssertTrue(mainThreadMs < 15, "refreshAsync must return immediately without blocking main thread (\(mainThreadMs) ms)")
+        for _ in 0..<200 where !completed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(completed)
+    }
 }

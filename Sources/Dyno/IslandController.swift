@@ -13,6 +13,10 @@ final class IslandPanel: CuedPanel {
     /// from the app in front. So the closed island must not be able to have it.
     var mayTakeKeyboard = false
     override var canBecomeKey: Bool { mayTakeKeyboard }
+    override func resignKey() {
+        if firstResponder !== self { _ = makeFirstResponder(nil) }
+        super.resignKey()
+    }
 }
 
 /// Owns the island's window: where it is, how large it is, when it takes the keyboard and when it makes room for a full-screen app.
@@ -46,13 +50,14 @@ final class IslandPanel: CuedPanel {
         panel.isMovableByWindowBackground = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
-        let view = IslandHostingView(rootView: DynoThemedRoot(glassy: { $0.expanded || $0.preparing }) { IslandView() }
+        let view = IslandHostingView(rootView: DynoThemedRoot(theme: store.theme, island: true) { IslandView() }
             .environmentObject(store)
             .environmentObject(store.system)
             .environmentObject(store.calendar)
             .environmentObject(store.media)
             .environment(\.launcher, launcher))
         view.sizingOptions = []
+        view.focusRingType = .none
         panel.contentView = view
         launcher.openIsland = { [weak self] in self?.show($0) }
         launcher.controller.willShow = { [weak self] in self?.collapse() }
@@ -129,6 +134,7 @@ final class IslandPanel: CuedPanel {
     private func useKeyboard() {
         panel.mayTakeKeyboard = true
         takeKeyboard()
+        if panel.firstResponder !== panel { _ = panel.makeFirstResponder(nil) }
     }
     func collapse() {
         guard store.expanded, panel.attachedSheet == nil else { return }
@@ -157,13 +163,30 @@ final class IslandPanel: CuedPanel {
             navigateTabs(event.deltaX > 0 ? -1 : 1)
             return true
         }
+        guard event.type == .scrollWheel else { return false }
+        // Let momentum and nested horizontal scroll views (such as Weather's place bar) scroll uninterrupted.
+        guard event.momentumPhase.isEmpty, !isOverHorizontalScrollView(event) else { return false }
+        let phase = event.phase
+        let boundary = phase.contains(.mayBegin) || phase.contains(.began) || phase.contains(.ended) || phase.contains(.cancelled)
         let direction = swipeTracker.consume(
             horizontal: event.scrollingDeltaX, vertical: event.scrollingDeltaY,
-            timestamp: event.timestamp, began: event.phase.contains(.began),
-            ended: event.phase.contains(.ended) || event.phase.contains(.cancelled),
-            momentum: !event.momentumPhase.isEmpty, phased: !event.phase.isEmpty)
+            timestamp: event.timestamp, began: phase.contains(.began),
+            ended: phase.contains(.ended) || phase.contains(.cancelled),
+            momentum: false, phased: !phase.isEmpty)
         if let direction { navigateTabs(direction); return true }
-        return abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        // Never swallow gesture boundaries or vertical/undecided scrolls; NSScrollView needs the intact phase stream.
+        return !boundary && swipeTracker.isHorizontal
+    }
+    private func isOverHorizontalScrollView(_ event: NSEvent) -> Bool {
+        var view = panel.contentView?.hitTest(event.locationInWindow)
+        while let current = view {
+            if let scroll = current as? NSScrollView, let document = scroll.documentView,
+               document.frame.width > scroll.contentView.bounds.width + 2 {
+                return true
+            }
+            view = current.superview
+        }
+        return false
     }
 
     // MARK: Place and size
@@ -184,6 +207,7 @@ final class IslandPanel: CuedPanel {
         if !store.expanded {
             shortcutScreen = nil
             panel.mayTakeKeyboard = false
+            if panel.firstResponder !== panel { _ = panel.makeFirstResponder(nil) }
             if panel.isKeyWindow { panel.resignKey() }
         }
         guard let selected = targetScreen() else { return }
@@ -210,22 +234,23 @@ final class IslandPanel: CuedPanel {
         settling?.cancel()
         guard animated else {
             if store.metrics != metrics { store.metrics = metrics }
-            place(metrics.frame)
+            place(metrics.frame, display: true)
             return
         }
         // The window takes its largest size at once and the shape moves inside it. Clicks go through the clear part.
-        place(IslandMetrics.window(holding: panel.frame, and: metrics.frame))
+        place(IslandMetrics.window(holding: panel.frame, and: metrics.frame), display: false)
         store.metrics = metrics
         settling = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(IslandMotion.duration + 0.1))
-            if !Task.isCancelled { self?.place(metrics.frame) }
+            // Settles slightly after the closing glass pane removes itself so teardown and resize do not collide on one frame.
+            try? await Task.sleep(for: .seconds(IslandMotion.duration + 0.14))
+            if !Task.isCancelled { self?.place(metrics.frame, display: false) }
         }
     }
     private var reduceMotion: Bool { store.state.preferences.reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// Settles the content in the new window first, so that a following animation starts from the right place.
-    private func place(_ frame: CGRect) {
+    private func place(_ frame: CGRect, display: Bool = false) {
         guard panel.frame != frame else { return }
-        panel.setFrame(frame, display: true)
+        panel.setFrame(frame, display: display)
         panel.contentView?.layoutSubtreeIfNeeded()
     }
 

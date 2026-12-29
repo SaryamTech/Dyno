@@ -252,31 +252,14 @@ struct DynoLinkStyle: PrimitiveButtonStyle {
     }
 }
 
-/// A page that scrolls. Where it goes on past an edge, it fades out there.
+/// A scrolling page of the island without per-scroll GeometryReaders or offscreen gradient masks, so trackpad and wheel scrolling run natively at full refresh rate over Liquid Glass.
 struct DynoScrollPage<Content: View>: View {
     @ViewBuilder var content: Content
-    @State private var hidden = Hidden()
-    private struct Hidden: Equatable { var above = false, below = false }
     var body: some View {
-        GeometryReader { page in
-            ScrollView {
-                content.background {
-                    GeometryReader { inner in
-                        let frame = inner.frame(in: .named("page"))
-                        // The blank part at the end of a page is nothing to announce.
-                        Color.clear.onChange(of: Hidden(above: frame.minY < -4, below: frame.maxY - 13 > page.size.height), initial: true) { _, new in hidden = new }
-                    }
-                }
-            }
-            .coordinateSpace(.named("page")).scrollIndicators(.hidden)
-            .mask {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [.black.opacity(hidden.above ? 0 : 1), .black], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                    Color.black
-                    LinearGradient(colors: [.black, .black.opacity(hidden.below ? 0 : 1)], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                }
-            }
+        ScrollView(.vertical) {
+            content.frame(maxWidth: .infinity, alignment: .topLeading)
         }
+        .scrollIndicators(.automatic)
     }
 }
 

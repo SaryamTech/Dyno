@@ -86,7 +86,83 @@ extension IslandAppearance {
     }
 }
 
+/// Publishes only when visual theme settings change, so 1 Hz clock ticks and hover changes never invalidate every window's root.
+@MainActor final class DynoThemeState: ObservableObject {
+    struct Snapshot: Equatable {
+        var appearance: IslandAppearance
+        var accentColor: AccentColor
+        var glass: Bool
+        var frosting: Double
+        var reduceMotion: Bool
+        var islandGlassy: Bool
+    }
+    @Published private(set) var snapshot: Snapshot
+    init(_ preferences: Preferences, islandGlassy: Bool = false) {
+        snapshot = Snapshot(appearance: preferences.appearance, accentColor: preferences.accentColor, glass: preferences.glass, frosting: preferences.frosting, reduceMotion: preferences.reduceMotion, islandGlassy: islandGlassy)
+    }
+    func sync(_ preferences: Preferences, islandGlassy: Bool) {
+        let next = Snapshot(appearance: preferences.appearance, accentColor: preferences.accentColor, glass: preferences.glass, frosting: preferences.frosting, reduceMotion: preferences.reduceMotion, islandGlassy: islandGlassy)
+        if snapshot != next { snapshot = next }
+    }
+}
+
 struct DynoThemedRoot<Content: View>: View {
+    private enum Source { case theme(DynoThemeState, Bool), store((DynoStore) -> Bool) }
+    private let source: Source
+    private let content: Content
+
+    /// Fast path: observes only `DynoThemeState`, avoiding redraws when unrelated store fields tick.
+    init(theme: DynoThemeState, island: Bool = false, @ViewBuilder content: () -> Content) {
+        source = .theme(theme, island)
+        self.content = content()
+    }
+    /// Compatibility path for previews and offscreen renders that supply only `@EnvironmentObject var store`.
+    init(glassy: @escaping (DynoStore) -> Bool = { _ in true }, @ViewBuilder content: () -> Content) {
+        source = .store(glassy)
+        self.content = content()
+    }
+    var body: some View {
+        switch source {
+        case .theme(let theme, let island):
+            ThemeRootBody(theme: theme, island: island, content: content)
+        case .store(let glassy):
+            StoreRootBody(glassy: glassy, content: content)
+        }
+    }
+}
+
+private struct ThemeRootBody<Content: View>: View {
+    @ObservedObject var theme: DynoThemeState
+    let island: Bool
+    let content: Content
+    @Environment(\.colorScheme) private var systemScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reducesTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var snap: DynoThemeState.Snapshot { theme.snapshot }
+    private var glass: DynoGlass? {
+        snap.glass && !reducesTransparency && contrast == .standard && (!island || snap.islandGlassy) ? DynoGlass(frosting: snap.frosting) : nil
+    }
+    private var scheme: ColorScheme {
+        switch snap.appearance {
+        case .system: return systemScheme
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+    var body: some View {
+        let glass = glass, accent = DynoAccentTheme(selection: snap.accentColor, scheme: scheme, glass: glass)
+        content.environment(\.colorScheme, scheme)
+            .environment(\.dynoAccent, accent).environment(\.dynoGlass, glass)
+            .environment(\.dynoReducesMotion, systemReduceMotion || snap.reduceMotion)
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(DynoPalette.ink)
+            .tint(accent.color)
+    }
+}
+
+private struct StoreRootBody<Content: View>: View {
     @EnvironmentObject private var store: DynoStore
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -94,8 +170,6 @@ struct DynoThemedRoot<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let glassy: (DynoStore) -> Bool
     let content: Content
-    /// `glassy` says when this window may be glass.
-    init(glassy: @escaping (DynoStore) -> Bool = { _ in true }, @ViewBuilder content: () -> Content) { self.glassy = glassy; self.content = content() }
     private var glass: DynoGlass? {
         store.state.preferences.glass && !reducesTransparency && contrast == .standard && glassy(store) ? DynoGlass(frosting: store.state.preferences.frosting) : nil
     }

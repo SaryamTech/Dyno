@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import UserNotifications
 
 @MainActor final class DynoStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
-    @Published var state: SavedState
+    @Published var state: SavedState { didSet { syncTheme() } }
     /// Choosing any tab leaves the controls, so that Overview always leads back to the dashboard.
     @Published var tab: IslandTab = .overview { didSet { if showingControls { showingControls = false } else if tab != oldValue { arrange() } } }
     @Published var showingControls = false { didSet { if showingControls != oldValue { arrange() } } }
@@ -14,6 +14,7 @@ import UserNotifications
         didSet {
             guard expanded != oldValue else { return }
             if expanded { now = Date(); preparing = false }
+            syncTheme()
             scheduleTick()
             arrange()
         }
@@ -21,7 +22,7 @@ import UserNotifications
     /// Runs after every change that can move or resize the island. The window's owner sets it.
     var arranged: () -> Void = {}
     /// The first page exists for a moment without being visible. See `prepare`.
-    @Published private(set) var preparing = false
+    @Published private(set) var preparing = false { didSet { if preparing != oldValue { syncTheme() } } }
     @Published var hovering = false { didSet { if hovering != oldValue { arranged() } } }
     @Published var metrics = IslandMetrics(frame: .zero, notchWidth: 0, headerHeight: 38) {
         didSet { if expanded { pageSize = CGSize(width: metrics.frame.width, height: metrics.frame.height - metrics.headerHeight) } }
@@ -36,11 +37,14 @@ import UserNotifications
     @Published var fileImportCount = 0
     @Published var notificationStatus = "Not requested"
     @Published var loginError: String?
+    @Published private(set) var loginEnabled = false
+    let theme: DynoThemeState
     let system = SystemService()
     let calendar = CalendarService()
     let media = MediaService()
     let monitor = SystemMonitor()
     private let metronome = FocusMetronome()
+    private let storageQueue = DispatchQueue(label: "com.Saryam.Dyno.storage", qos: .utility)
     private var ticker: Timer?
     private var ticking = false
     private var saveTask: Task<Void, Never>?
@@ -49,6 +53,7 @@ import UserNotifications
     private var nextWeatherAttempt = Date.distantPast
     var nextUpdateCheck = Date.distantPast
     private var lastSystemUpdate = Date.distantPast
+    private var lastBluetoothUpdate = Date.distantPast
     private var lastCalendarUpdate = Date.distantPast
     private var storageWritable = true
     private var canScheduleNotifications = false
@@ -77,7 +82,13 @@ import UserNotifications
         try? await Task.sleep(for: .milliseconds(200))
         preparing = false
     }
-    var loginEnabled: Bool { SMAppService.mainApp.status == .enabled }
+    func refreshLoginStatus() {
+        let enabled = SMAppService.mainApp.status == .enabled
+        if loginEnabled != enabled { loginEnabled = enabled }
+    }
+    private func syncTheme() {
+        theme.sync(state.preferences, islandGlassy: expanded || preparing)
+    }
     var needsOnboarding: Bool {
         !state.preferences.onboardingComplete || LegalDocuments.configuration.requiresAcceptance(savedVersion: state.preferences.acceptedLegalVersion)
     }
@@ -100,17 +111,21 @@ import UserNotifications
         supportURL = preview ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString) : DynoFolders.support
         let path = supportURL.appendingPathComponent("state.json")
         var startupError: String?
+        let loaded: SavedState
         if FileManager.default.fileExists(atPath: path.path) {
             do {
-                state = try JSONDecoder().decode(SavedState.self, from: Data(contentsOf: path))
+                loaded = try JSONDecoder().decode(SavedState.self, from: Data(contentsOf: path))
             } catch {
-                state = SavedState()
+                loaded = SavedState()
                 startupError = "Saved state could not be read. Original preserved; open Data folder to recover."
             }
-        } else { state = SavedState() }
+        } else { loaded = SavedState() }
+        state = loaded
+        theme = DynoThemeState(loaded.preferences, islandGlassy: false)
         super.init()
         calendar.integrationsEnabled = !needsOnboarding
         if preview { storageWritable = false; media.connected = false; calendar.integrationsEnabled = false; return }
+        loginEnabled = SMAppService.mainApp.status == .enabled
         BrowserMediaMailbox().disable()
         if startupError != nil { storageWritable = false }
         do { try FileManager.default.createDirectory(at: shelfURL, withIntermediateDirectories: true) }
@@ -166,11 +181,23 @@ import UserNotifications
 
     func save() {
         guard storageWritable else { return }
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(state).write(to: stateURL, options: .atomic)
-        } catch { showToast("Could not save: \(error.localizedDescription)") }
+        let snapshot = state, url = stateURL
+        storageQueue.async { [weak self] in
+            do {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                try encoder.encode(snapshot).write(to: url, options: .atomic)
+            } catch {
+                let message = error.localizedDescription
+                Task { @MainActor in self?.showToast("Could not save: \(message)") }
+            }
+        }
+    }
+    /// Flushes any pending write synchronously before Dyno terminates.
+    func saveNow() {
+        saveTask?.cancel()
+        save()
+        storageQueue.sync {}
     }
 
     func tick(_ date: Date) {
@@ -221,10 +248,13 @@ import UserNotifications
         lastSystemUpdate = date
         let previousBattery = system.battery
         let previouslyCharging = system.charging
-        system.refresh(includeBluetooth: state.preferences.bluetooth)
-        if let previousBattery, let battery = system.battery {
-            if previouslyCharging != system.charging { showToast(system.charging ? "Connected to power · \(battery)%" : "On battery · \(battery)%") }
-            else if previousBattery > 20 && battery <= 20 && !system.charging { showToast("Battery is running low · \(battery)%") }
+        // IOBluetoothDevice queries can take seconds in bluetoothd; run off-main and only when needed.
+        let pollBluetooth = state.preferences.bluetooth && ((expanded && islandLayout == .controls) || date.timeIntervalSince(lastBluetoothUpdate) > 60)
+        if pollBluetooth { lastBluetoothUpdate = date }
+        system.refreshAsync(includeBluetooth: pollBluetooth) { [weak self] in
+            guard let self, let previousBattery, let battery = self.system.battery else { return }
+            if previouslyCharging != self.system.charging { self.showToast(self.system.charging ? "Connected to power · \(battery)%" : "On battery · \(battery)%") }
+            else if previousBattery > 20 && battery <= 20 && !self.system.charging { self.showToast("Battery is running low · \(battery)%") }
         }
     }
 
@@ -326,7 +356,7 @@ import UserNotifications
             else { try SMAppService.mainApp.unregister() }
             loginError = nil
         } catch { loginError = error.localizedDescription }
-        objectWillChange.send()
+        refreshLoginStatus()
     }
 
     func refreshWeather() async {

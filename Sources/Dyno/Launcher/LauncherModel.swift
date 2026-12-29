@@ -47,6 +47,12 @@ import SwiftUI
     var record: (LauncherItem, String) -> Void = { _, _ in }
     private var sources: [LauncherTab: LauncherSource] = [:]
     private var rows: [LauncherItem] = []
+    private var rowsByID: [String: Int] = [:]
+    private var firstNine: [String: Int] = [:]
+    private var cachedSourceID: ObjectIdentifier?
+    private var cachedStamp: Int?
+    private var cachedQuery: String?
+    private var lastScrollTime: TimeInterval = -.infinity
     private var messageTask: Task<Void, Never>?
     private(set) var isVisible = false
 
@@ -62,7 +68,7 @@ import SwiftUI
         case .list, nil: return nil
         }
     }
-    var selectedItem: LauncherItem? { selection.flatMap { id in rows.first { $0.id == id } } }
+    var selectedItem: LauncherItem? { selection.flatMap { rowsByID[$0].map { rows[$0] } } }
     var prompt: String { source?.prompt ?? "" }
     /// What can be done with the selected row or the open page.
     var currentActions: [LauncherAction] { source == nil ? pages.last?.actions?() ?? [] : selectedItem?.actions() ?? empty?.action.map { [$0] } ?? [] }
@@ -74,12 +80,30 @@ import SwiftUI
     /// The pointer counts from where it rests now, so that its first movement already selects.
     func willShow(pointer: CGPoint = NSEvent.mouseLocation) {
         isVisible = true
-        drawer = nil
-        message = nil
+        if drawer != nil { drawer = nil }
+        if message != nil { message = nil }
         source?.activate()
         attach()
-        reload(keepSelection: !pages.isEmpty)
+        let keepSelection = !pages.isEmpty
+        if let source, let stamp = source.stateStamp,
+           cachedSourceID == ObjectIdentifier(source), cachedStamp == stamp, cachedQuery == query, !rows.isEmpty {
+            if !keepSelection {
+                followsTop = false
+                if selection != rows.first?.id { selection = rows.first?.id; scrollRequest += 1 }
+            }
+        } else {
+            reload(keepSelection: keepSelection)
+        }
         pointerSeen = pointer
+    }
+    /// Prepares the clean Home list off-screen after closing so the next opening is instantaneous.
+    func prewarmHome() {
+        guard !isVisible, pages.isEmpty, tab == .all, query.isEmpty else { return }
+        if let source, let stamp = source.stateStamp,
+           cachedSourceID == ObjectIdentifier(source), cachedStamp == stamp, cachedQuery == query, !rows.isEmpty {
+            return
+        }
+        reload(keepSelection: false)
     }
     /// The window has started to go. What it shows stays until `didHide`.
     func willHide() {
@@ -93,16 +117,17 @@ import SwiftUI
     }
     func didHide(keepingPages: Bool = false) {
         willHide()
-        drawer = nil
+        if drawer != nil { drawer = nil }
         cancelConfirmation()
-        busy = false
+        if busy { busy = false }
         if !keepingPages || pages.isEmpty { startOver() }
     }
     /// Back to the first page. A form with unsaved text stays, with the pages below it.
     func startOver() {
         dropPages()
-        query = pages.last?.query ?? ""
-        if pages.isEmpty { tab = .all }
+        let nextQuery = pages.last?.query ?? ""
+        if query != nextQuery { query = nextQuery }
+        if pages.isEmpty, tab != .all { tab = .all }
     }
     private func dropPages() { while let page = pages.last, page.form?.isEdited != true { pages.removeLast(); page.closed?() } }
     /// Leaves pages at once, or asks when that would lose what was typed into a form.
@@ -181,7 +206,13 @@ import SwiftUI
     private var waitingKeys: [NSEvent] = []
     private func queryChanged() { waitingKeys = []; if isVisible { reload(keepSelection: false) } }
     func reload(keepSelection: Bool) {
-        guard let source else { sections = []; rows = []; empty = nil; loading = false; makeDetail(); return }
+        guard let source else {
+            if !sections.isEmpty { sections = [] }
+            rows = []; rowsByID = [:]; firstNine = [:]; cachedSourceID = nil; cachedStamp = nil; cachedQuery = nil
+            if empty != nil { empty = nil }
+            if loading { loading = false }
+            makeDetail(); return
+        }
         if !keepSelection { followsTop = true }
         var fresh = source.sections(for: query).filter { !$0.items.isEmpty }
         if source.awaitsResults { return }
@@ -191,11 +222,27 @@ import SwiftUI
         for index in fresh.indices { fresh[index].id = index }
         revision += 1
         sections = fresh
-        rows = fresh.flatMap(\.items)
-        loading = source.isLoading
-        empty = rows.isEmpty ? source.empty(for: query) : nil
-        if keepSelection, let previous, rows.contains(where: { $0.id == previous }) { makeDetail(); return }
-        if selection == rows.first?.id { makeDetail() } else { selection = rows.first?.id }
+        let flat = fresh.flatMap(\.items)
+        rows = flat
+        var byID: [String: Int] = [:]
+        byID.reserveCapacity(flat.count)
+        for (index, item) in flat.enumerated() where byID[item.id] == nil { byID[item.id] = index }
+        rowsByID = byID
+        if source.columns == 1 {
+            var map: [String: Int] = [:]
+            map.reserveCapacity(min(9, flat.count))
+            for (index, item) in flat.prefix(9).enumerated() { map[item.id] = index + 1 }
+            firstNine = map
+        } else {
+            firstNine = [:]
+        }
+        cachedSourceID = ObjectIdentifier(source)
+        cachedStamp = source.stateStamp
+        cachedQuery = query
+        if loading != source.isLoading { loading = source.isLoading }
+        if flat.isEmpty { empty = source.empty(for: query) } else if empty != nil { empty = nil }
+        if keepSelection, let previous, byID[previous] != nil { makeDetail(); return }
+        if selection == flat.first?.id { makeDetail() } else { selection = flat.first?.id }
         scrollRequest += 1
     }
     private func answerKeys() {
@@ -212,11 +259,16 @@ import SwiftUI
         let new = source?.showsDetail == true ? selectedItem?.detail?() : nil
         if new != nil || detail != nil { detail = new }
     }
+    /// Records active scroll wheel/trackpad motion so accidental hover jitter does not steal selection mid-scroll.
+    func didScroll(at timestamp: TimeInterval) { lastScrollTime = timestamp }
+    private var isScrolling: Bool { ProcessInfo.processInfo.systemUptime - lastScrollTime < 0.22 }
     /// The pointer is over a row. It selects only when it has moved, not when the list has moved under it.
     func pointer(over id: String, at place: CGPoint = NSEvent.mouseLocation) {
+        guard !isScrolling else { pointerSeen = place; return }
         if pointerMoved(to: place), selection != id { selection = id; followsTop = false }
     }
     func pointer(overAction index: Int, at place: CGPoint = NSEvent.mouseLocation) {
+        guard !isScrolling else { pointerSeen = place; return }
         if pointerMoved(to: place), drawer?.selection != index { drawer?.selection = index }
     }
     private func pointerMoved(to place: CGPoint) -> Bool {
@@ -226,7 +278,7 @@ import SwiftUI
     private var pointerSeen: CGPoint?
     func move(_ step: Int) {
         guard !rows.isEmpty else { return }
-        let current = rows.firstIndex { $0.id == selection } ?? 0
+        let current = selection.flatMap { rowsByID[$0] } ?? 0
         let next = current + step
         // One step past the end wraps around; larger steps stop there.
         let target = abs(step) == 1 ? (next + rows.count) % rows.count : min(rows.count - 1, max(0, next))
@@ -287,9 +339,9 @@ import SwiftUI
     }
     func confirm() { if let action = confirming { perform(action, confirmed: true) } }
     func cancelConfirmation() {
-        let action = confirming
+        guard let action = confirming else { return }
         confirming = nil
-        action?.cancelled?()
+        action.cancelled?()
     }
 
     /// A line in the launcher while it is open, or a notice on the screen once it has closed.
@@ -310,7 +362,7 @@ import SwiftUI
         let held = flags.intersection([.command, .shift, .option, .control]) == .command && source?.columns == 1 && drawer == nil && confirming == nil
         if held != showsNumbers { showsNumbers = held }
     }
-    func number(of id: String) -> Int? { showsNumbers ? rows.prefix(9).firstIndex { $0.id == id }.map { $0 + 1 } : nil }
+    func number(of id: String) -> Int? { showsNumbers ? firstNine[id] : nil }
 
     /// Handles keys before the text field sees them. Returns false for everything that is ordinary typing.
     func handle(_ event: NSEvent) -> Bool {

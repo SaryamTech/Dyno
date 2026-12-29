@@ -43,41 +43,80 @@ struct Sparkline: View {
     let history: SampleHistory
     @Binding var inspected: Int?
 
-    private func points(in size: CGSize) -> [CGPoint] {
-        let step = size.width / CGFloat(history.capacity - 1)
-        let start = history.capacity - history.values.count
-        return history.values.enumerated().map { index, value in
-            CGPoint(x: CGFloat(start + index) * step, y: 1.5 + (size.height - 3) * CGFloat(1 - min(1, max(0, value))))
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Rectangle().fill(DynoPalette.hairline).frame(height: 1)
+            SparklineArea(history: history).fill(accent.color.opacity(0.13))
+            SparklineLine(history: history).stroke(accent.color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            if let inspected, history.values.indices.contains(inspected) {
+                SparklineInspector(history: history, inspected: inspected, accent: accent.color)
+            }
         }
+        .contentShape(Rectangle())
+        .overlay {
+            GeometryReader { geometry in
+                Color.clear.onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        let slot = Int((location.x / max(1, geometry.size.width) * CGFloat(history.capacity - 1)).rounded()) - (history.capacity - history.values.count)
+                        let next = history.values.indices.contains(slot) ? slot : nil
+                        if inspected != next { inspected = next }
+                    case .ended:
+                        if inspected != nil { inspected = nil }
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
+}
+
+private func sparklinePoints(for history: SampleHistory, in rect: CGRect) -> [CGPoint] {
+    let step = rect.width / CGFloat(history.capacity - 1)
+    let start = history.capacity - history.values.count
+    return history.values.enumerated().map { index, value in
+        CGPoint(x: rect.minX + CGFloat(start + index) * step, y: rect.minY + 1.5 + (rect.height - 3) * CGFloat(1 - min(1, max(0, value))))
+    }
+}
+
+private struct SparklineArea: Shape {
+    let history: SampleHistory
+    func path(in rect: CGRect) -> Path {
+        let points = sparklinePoints(for: history, in: rect)
+        guard points.count > 1, let first = points.first, let last = points.last else { return Path() }
+        var path = Path()
+        path.addLines(points)
+        path.addLine(to: CGPoint(x: last.x, y: rect.maxY))
+        path.addLine(to: CGPoint(x: first.x, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct SparklineLine: Shape {
+    let history: SampleHistory
+    func path(in rect: CGRect) -> Path {
+        let points = sparklinePoints(for: history, in: rect)
+        guard points.count > 1 else { return Path() }
+        var path = Path()
+        path.addLines(points)
+        return path
+    }
+}
+
+private struct SparklineInspector: View {
+    let history: SampleHistory
+    let inspected: Int
+    let accent: Color
     var body: some View {
         GeometryReader { geometry in
-            let points = points(in: geometry.size)
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(DynoPalette.hairline).frame(height: 1).frame(maxHeight: .infinity, alignment: .bottom)
-                if points.count > 1, let first = points.first, let last = points.last {
-                    Path { path in
-                        path.addLines(points)
-                        path.addLine(to: CGPoint(x: last.x, y: geometry.size.height)); path.addLine(to: CGPoint(x: first.x, y: geometry.size.height)); path.closeSubpath()
-                    }.fill(accent.color.opacity(0.13))
-                    Path { $0.addLines(points) }.stroke(accent.color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                }
-                if let inspected, points.indices.contains(inspected) {
-                    Rectangle().fill(DynoPalette.ink.opacity(0.35)).frame(width: 1).offset(x: points[inspected].x)
-                    Circle().fill(accent.color).stroke(DynoPalette.canvas, lineWidth: 2).frame(width: 8, height: 8)
-                        .offset(x: points[inspected].x - 4, y: points[inspected].y - 4)
-                }
+            let points = sparklinePoints(for: history, in: CGRect(origin: .zero, size: geometry.size))
+            if points.indices.contains(inspected) {
+                let p = points[inspected]
+                Rectangle().fill(DynoPalette.ink.opacity(0.35)).frame(width: 1, height: geometry.size.height).position(x: p.x, y: geometry.size.height / 2)
+                Circle().fill(accent).overlay(Circle().strokeBorder(DynoPalette.canvas, lineWidth: 2)).frame(width: 8, height: 8).position(p)
             }
-            .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    let slot = Int((location.x / max(1, geometry.size.width) * CGFloat(history.capacity - 1)).rounded()) - (history.capacity - history.values.count)
-                    inspected = history.values.indices.contains(slot) ? slot : nil
-                case .ended: inspected = nil
-                }
-            }
-        }.accessibilityHidden(true)
+        }
     }
 }
 
@@ -120,18 +159,18 @@ struct DashboardMeters: View {
     var body: some View {
         let reading = monitor.reading
         HStack(spacing: 10) {
-            LoadCard(cpu: reading.cpu, history: reading.cpuHistory)
-            MemoryCard(memory: reading.memory, history: reading.memoryHistory)
+            LoadCard(cpu: reading.cpu, history: reading.cpuHistory).equatable()
+            MemoryCard(memory: reading.memory, history: reading.memoryHistory).equatable()
         }.frame(height: 126)
         HStack(spacing: 10) {
-            StorageTile(storage: reading.storage)
-            NetworkTile(connection: reading.connection, received: reading.received, sent: reading.sent)
+            StorageTile(storage: reading.storage).equatable()
+            NetworkTile(connection: reading.connection, received: reading.received, sent: reading.sent).equatable()
             BatteryTile()
         }.frame(height: 72)
     }
 }
 
-private struct LoadCard: View {
+private struct LoadCard: View, Equatable {
     let cpu: CPUUsage?
     let history: SampleHistory
     var body: some View {
@@ -141,7 +180,7 @@ private struct LoadCard: View {
     }
 }
 
-private struct MemoryCard: View {
+private struct MemoryCard: View, Equatable {
     let memory: MemoryUsage?
     let history: SampleHistory
     var body: some View {
@@ -177,7 +216,7 @@ private struct HealthMark: View {
     }
 }
 
-private struct StorageTile: View {
+private struct StorageTile: View, Equatable {
     let storage: SystemMonitor.Storage?
     var body: some View {
         let used = storage.map { 1 - Double($0.available) / Double(max(1, $0.total)) }
@@ -195,7 +234,7 @@ private struct StorageTile: View {
     }
 }
 
-private struct NetworkTile: View {
+private struct NetworkTile: View, Equatable {
     let connection: String
     let received, sent: Double?
     var body: some View {
@@ -235,10 +274,18 @@ private struct LevelBar: View {
     let fraction: Double
     let level: HealthLevel
     var body: some View {
-        GeometryReader { geometry in
-            Capsule().fill(DynoPalette.ink.opacity(0.12)).overlay(alignment: .leading) {
-                Capsule().fill(level.color).frame(width: max(4, geometry.size.width * min(1, max(0, fraction))))
-            }
-        }.frame(height: 4).accessibilityHidden(true)
+        ZStack(alignment: .leading) {
+            Capsule().fill(DynoPalette.ink.opacity(0.12))
+            BarFillShape(fraction: fraction).fill(level.color)
+        }
+        .frame(height: 4).accessibilityHidden(true)
+    }
+}
+
+private struct BarFillShape: Shape {
+    let fraction: Double
+    func path(in rect: CGRect) -> Path {
+        let width = max(4, rect.width * min(1, max(0, fraction)))
+        return Path(roundedRect: CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height), cornerRadius: rect.height / 2)
     }
 }

@@ -45,6 +45,11 @@ extension EnvironmentValues {
     private(set) var controller: LauncherController!
     private var catalog: [String: CatalogEntry] = [:]
     private var order: [CatalogEntry] = []
+    private var cachedVisibleAll: [CatalogEntry] = []
+    private var cachedVisibleApps: [CatalogEntry] = []
+    private var cachedVisibleByID: [String: LauncherItem] = [:]
+    private var cachedFallbacks: [CatalogEntry] = []
+    private(set) var catalogVersion = 0
     private var stale = true
     private var subscriptions: Set<AnyCancellable> = []
     private lazy var symbols = SymbolsSource(services: self)
@@ -114,7 +119,7 @@ extension EnvironmentValues {
     }
     /// Gets slow first steps out of the way before anyone waits for them.
     func prepare() { symbols.prepare() }
-    func stop() { spotlight?.stop(); library.saveUsage(); clipboard.saveNow() }
+    func stop() { spotlight?.stop(); library.saveNow(); clipboard.saveNow() }
 
     private func libraryChanged() { catalogChanged(); registerShortcuts(); expander.update(enabled: !store.needsOnboarding && preferences.expandSnippets) }
     private func registerShortcuts() {
@@ -139,7 +144,7 @@ extension EnvironmentValues {
             hotkeys.set("command:\(id)", owner: title(of: id) ?? "another command", to: hotkey) { [weak self] in self?.run(command: id) }
         }
     }
-    func toggle() { apps.refresh(); controller.toggle() }
+    func toggle() { controller.toggle(); apps.refresh() }
     /// Spotlight's own shortcuts are fine for the launcher, because Dyno can keep Spotlight from answering.
     func launcherConflict(_ combination: KeyCombination) -> ShortcutConflict? {
         hotkeys.conflict(combination, for: "launcher", ignoringSystem: spotlight?.isSpotlight(combination) == true)
@@ -147,16 +152,27 @@ extension EnvironmentValues {
 
     // MARK: Catalogue
 
-    func catalogChanged() { stale = true; if model.source is RootSource, controller.isVisible { model.reload(keepSelection: true) } }
-    func entries() -> [CatalogEntry] {
-        if stale {
-            stale = false
-            order = appEntries() + CommandList.entries(self) + userEntries() + scripts.entries(self) + extensions.entries(self)
-            catalog = Dictionary(order.map { ($0.item.id, $0) }) { first, _ in first }
-        }
-        return order
+    func catalogChanged() {
+        stale = true
+        catalogVersion += 1
+        if model.source is RootSource, controller.isVisible { model.reload(keepSelection: true) }
     }
-    func entry(_ id: String) -> CatalogEntry? { _ = entries(); return catalog[id] }
+    private func rebuildIfNeeded() {
+        guard stale else { return }
+        stale = false
+        order = appEntries() + CommandList.entries(self) + userEntries() + scripts.entries(self) + extensions.entries(self)
+        catalog = Dictionary(order.map { ($0.item.id, $0) }) { first, _ in first }
+        let lib = library.library
+        cachedVisibleAll = order.filter { !lib.settings(for: $0.item.id).hidden }
+        cachedVisibleApps = cachedVisibleAll.filter(\.isApp)
+        cachedVisibleByID = Dictionary(cachedVisibleAll.map { ($0.item.id, $0.item) }) { first, _ in first }
+        cachedFallbacks = cachedVisibleAll.filter { lib.settings(for: $0.item.id).fallback && $0.takesText != nil }
+    }
+    func entries() -> [CatalogEntry] { rebuildIfNeeded(); return order }
+    func visibleEntries(appsOnly: Bool) -> [CatalogEntry] { rebuildIfNeeded(); return appsOnly ? cachedVisibleApps : cachedVisibleAll }
+    func visibleByID() -> [String: LauncherItem] { rebuildIfNeeded(); return cachedVisibleByID }
+    func visibleFallbacks() -> [CatalogEntry] { rebuildIfNeeded(); return cachedFallbacks }
+    func entry(_ id: String) -> CatalogEntry? { rebuildIfNeeded(); return catalog[id] }
     func title(of id: String) -> String? { entry(id)?.item.title }
 
     /// Runs a command from its own shortcut. The launcher only appears when the command has something to show or ask.

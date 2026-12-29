@@ -114,13 +114,12 @@ struct IslandPlayerView: View {
             if let track = media.track {
                 if let duration = track.duration, duration > 0 {
                     if compact {
-                        GeometryReader { geometry in
-                            Capsule().fill(DynoPalette.elevated)
-                                .overlay(alignment: .leading) {
-                                    Capsule().fill(accent.color)
-                                        .frame(width: geometry.size.width * min(1, max(0, track.position / duration)))
-                                }
-                        }.frame(height: 2).accessibilityLabel("Playback \(clockText(track.position)) of \(clockText(duration))")
+                        let ratio = min(1, max(0, track.position / duration))
+                        Capsule().fill(DynoPalette.elevated)
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(accent.color).scaleEffect(x: ratio, y: 1, anchor: .leading)
+                            }
+                            .frame(height: 2).accessibilityLabel("Playback \(clockText(track.position)) of \(clockText(duration))")
                     } else {
                         PlaybackScrubber(position: track.position, duration: duration) { value in
                             Task { await media.command("seek", position: value) }
