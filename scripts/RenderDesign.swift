@@ -2,7 +2,7 @@ import AppKit
 import DynoCore
 import SwiftUI
 
-/// Draws every screen offscreen with made-up content. Usage: RenderDesign <folder> [main | welcome]. “main” leaves out the small island variants, “welcome” draws only the first start, “glass” shows real windows for a moment, because only the window server can draw glass.
+/// Draws every screen offscreen with made-up content. Usage: RenderDesign <folder> [main | welcome | glass | page]. “main” leaves out the small island variants, “welcome” draws only the first start, “glass” shows real windows for a moment, because only the window server can draw glass, and “page” makes the pictures of the README in the same way.
 @main struct DesignRender {
     @MainActor static func main() async throws {
         // It writes and clears Dyno's data, so it needs a folder of its own.
@@ -11,6 +11,7 @@ import SwiftUI
         let folder = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let mainOnly = CommandLine.arguments.contains("main")
+        if CommandLine.arguments.contains("page") { try await renderPage(folder); exit(0) }
         if !CommandLine.arguments.contains("glass") { try await renderWelcome(folder) }
         if CommandLine.arguments.contains("welcome") { return }
         if CommandLine.arguments.contains("glass") { try await renderGlass(folder); exit(0) }
@@ -71,13 +72,151 @@ import SwiftUI
                 store.metrics = IslandMetrics.make(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleHeight: 900, physicalNotchWidth: notch, safeTop: notch > 0 ? 34 : 0, floating: false, compactWidth: 220, expanded: true, hovering: false, hasClock: false, layout: store.islandLayout)
                 let island = IslandView().environmentObject(store.media).environmentObject(store.system).environmentObject(store.calendar).environment(\.launcher, services)
                 try await live(island, store.metrics.frame.size, Grounds(), store, folder, "glass-island-\(name)")
-                if tab == .overview { try await live(island, store.metrics.frame.size, WelcomeScene(moves: false), store, folder, "island-glass") }
             }
-            model.didHide(); model.willShow()
-            try await Task.sleep(for: .milliseconds(100))
-            try await live(LauncherView(model: model), LauncherController.size, WelcomeScene(moves: false), store, folder, "launcher-glass")
         }
     }
+
+    // MARK: Pictures for the README
+
+    /// One window of a picture. The place counts from the top left corner.
+    private struct Layer {
+        var view: AnyView
+        var frame: CGRect
+        var shadow = false
+    }
+    @MainActor private static func renderPage(_ folder: URL) async throws {
+        try Fixtures.writeClipboard()
+        for appearance in [IslandAppearance.dark, .light] {
+            NSApp.appearance = appearance.nsAppearance
+            let dark = appearance == .dark
+            let store = try Fixtures.store(appearance), services = LauncherServices(store: store, appFolders: ["/System/Applications"], spotlight: standInSpotlight())
+            let notch = CGSize(width: 180, height: 32)
+
+            func island(_ store: DynoStore, expanded: Bool, notched: Bool = true, hovering: Bool = false) -> (AnyView, CGSize) {
+                store.expanded = expanded; store.hovering = hovering; store.toast = nil
+                store.metrics = IslandMetrics.make(screen: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleHeight: 900, physicalNotchWidth: notched ? notch.width : 0, safeTop: notched ? notch.height : 0, floating: false, compactWidth: 220, expanded: expanded, hovering: hovering, hasClock: store.nextTimer != nil || store.state.focus.clock.isRunning, layout: store.islandLayout)
+                // The closed island is solid, as in the app.
+                let view = DynoThemedRoot(glassy: { $0.expanded }) { IslandView() }.environmentObject(store).environmentObject(store.media).environmentObject(store.system).environmentObject(store.calendar).environment(\.launcher, services)
+                return (AnyView(view), store.metrics.frame.size)
+            }
+            /// The top of a display, with an island in its middle.
+            func display(_ size: CGSize, _ island: (AnyView, CGSize), notched: Bool = true, floor: CGFloat, _ name: String) async throws {
+                let edge = notched ? 14.0 : 0, frame = CGRect(x: (size.width - island.1.width) / 2, y: edge + (notched ? 0 : 18), width: island.1.width, height: island.1.height)
+                var layers = [Layer(view: AnyView(PageWallpaper(dark: dark, floor: floor)), frame: CGRect(origin: .zero, size: size)), Layer(view: island.0, frame: frame)]
+                if notched { layers.append(Layer(view: AnyView(DisplayEdge(notch: notch, edge: edge, whole: false)), frame: CGRect(origin: .zero, size: size))) }
+                try await photograph(layers, size, corner: 22, width: min(size.width * 2, 1280), folder, "\(name)-\(appearance.rawValue)")
+            }
+
+            // The closed island. Each picture has a store of its own.
+            let small = CGSize(width: 480, height: 150)
+            for name in ["resting", "music", "timer", "focus", "hover", "no-notch"] {
+                let own = try Fixtures.store(appearance)
+                if name == "music" { own.media.track = Fixtures.song }
+                if name == "timer" { var timer = Countdown(name: "Tea", duration: 300); timer.start(at: own.now.addingTimeInterval(-48)); own.state.timers = [timer] }
+                if name == "focus" { own.state.focus.toggle(at: own.now); own.now += 38 }
+                if name == "hover" || name == "no-notch" { own.media.track = Fixtures.song }
+                try await display(small, island(own, expanded: false, notched: name != "no-notch", hovering: name == "hover"), notched: name != "no-notch", floor: 330, "idle-\(name)")
+            }
+
+            // The open island.
+            for tab in [IslandTab.overview, .timers, .weather, .media, .focus] {
+                store.state.timers = []
+                if tab == .timers {
+                    store.state.timers = [("Tea", 300.0, 48.0), ("Laundry", 2700, 600)].map { name, duration, gone in
+                        var timer = Countdown(name: name, duration: duration); timer.start(at: Fixtures.now.addingTimeInterval(-gone)); return timer
+                    }
+                }
+                if tab == .focus {
+                    // A session that runs, after two others today and some on the days before.
+                    let sessions = [(-74.0, 50.0), (-49, 25), (-48, 25), (-26, 25), (-2, 25), (-1, 25)].map { FocusSession(endedAt: Date().addingTimeInterval($0 * 3600), duration: $1 * 60, task: "Design review") }
+                    var record = try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.state.focus)) as? [String: Any] ?? [:]
+                    record["history"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sessions))
+                    store.state.focus = try JSONDecoder().decode(type(of: store.state.focus), from: JSONSerialization.data(withJSONObject: record))
+                    store.state.focus.toggle(at: Fixtures.now.addingTimeInterval(-38))
+                }
+                store.tab = tab; store.media.track = Fixtures.song
+                let open = island(store, expanded: true)
+                store.now = Fixtures.now
+                // Opening starts the measurements. They end here, and fixed figures take their place.
+                try await Task.sleep(for: .milliseconds(400))
+                store.monitor.preview()
+                try await display(CGSize(width: 680, height: 560), open, floor: 560, "island-\(tab.rawValue)")
+            }
+            store.state.timers = []; store.state.focus.toggle(at: Fixtures.now); store.media.track = nil; store.tab = .overview; store.expanded = false
+
+            // The launcher.
+            let model = services.model
+            store.calendar.events = Fixtures.events(from: Date())
+            store.state.preferences.launcher.clipboardPaused = true
+            store.state.preferences.launcher.chat.service = .anthropic
+            services.library.forgetAllUse()
+            services.library.edit { library in
+                library.snippets = Fixtures.snippets
+                library.configure("dyno:clipboard") { $0.favourite = true; $0.alias = "cb" }
+                library.configure("dyno:grabtext") { $0.favourite = true }
+            }
+            services.apps.refresh(); services.apply()
+            for _ in 0..<200 where services.apps.apps.count < 20 { try await Task.sleep(for: .milliseconds(20)) }
+            let launcher = AnyView(DynoThemedRoot { LauncherView(model: model) }.environmentObject(store)), talk = Conversation()
+            talk.messages = Fixtures.talk
+            let shots: [(String, LauncherTab, String)] = [("home", .all, ""), ("search", .all, "cal"), ("currency", .all, "120 usd in inr"), ("clipboard", .clipboard, ""), ("snippets", .snippets, ""), ("emoji", .emoji, ""), ("ask", .all, "")]
+            for (name, tab, query) in shots {
+                model.didHide(); model.willShow()
+                if tab != .all { model.open(tab) }
+                model.query = query
+                if name == "ask" { services.chat.open(talk, services) }
+                store.toast = nil
+                try await Task.sleep(for: .milliseconds(150))
+                let size = CGSize(width: LauncherController.size.width + 100, height: LauncherController.size.height + 90)
+                let ground = Layer(view: AnyView(PageWallpaper(dark: dark, floor: size.height)), frame: CGRect(origin: .zero, size: size))
+                try await photograph([ground, Layer(view: launcher, frame: CGRect(origin: CGPoint(x: 50, y: 42), size: LauncherController.size), shadow: true)], size, corner: 22, width: 1280, folder, "launcher-\(name)-\(appearance.rawValue)")
+                guard name == "home" else { continue }
+                // All of a display: the closed island and the launcher.
+                let whole = CGSize(width: 1200, height: 770), edge = 14.0, closed = island(try Fixtures.store(appearance), expanded: false)
+                try await photograph([
+                    Layer(view: AnyView(PageWallpaper(dark: dark, floor: whole.height)), frame: CGRect(origin: .zero, size: whole)),
+                    Layer(view: AnyView(PageMenuBar(dark: dark).padding(.horizontal, edge)), frame: CGRect(x: 0, y: edge, width: whole.width, height: notch.height)),
+                    Layer(view: closed.0, frame: CGRect(origin: CGPoint(x: (whole.width - closed.1.width) / 2, y: edge), size: closed.1)),
+                    Layer(view: launcher, frame: CGRect(origin: CGPoint(x: (whole.width - LauncherController.size.width) / 2, y: 152), size: LauncherController.size), shadow: true),
+                    Layer(view: AnyView(DisplayEdge(notch: notch, edge: edge, whole: true)), frame: CGRect(origin: .zero, size: whole))
+                ], whole, corner: 30, width: 2000, folder, "hero-\(appearance.rawValue)")
+            }
+            model.didHide()
+        }
+    }
+    /// Shows the layers as windows, photographs them and rounds the corners of the picture.
+    @MainActor private static func photograph(_ layers: [Layer], _ size: CGSize, corner: CGFloat, width: CGFloat, _ folder: URL, _ name: String) async throws {
+        typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        guard let screen = NSScreen.main, let symbol = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImageFromArray") else { throw CocoaError(.featureUnsupported) }
+        let left = (screen.frame.midX - size.width / 2).rounded(), top = (screen.frame.midY + size.height / 2).rounded()
+        let windows = layers.enumerated().map { index, layer in
+            let frame = CGRect(x: left + layer.frame.minX, y: top - layer.frame.maxY, width: layer.frame.width, height: layer.frame.height)
+            let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false; window.isOpaque = false; window.backgroundColor = .clear; window.hasShadow = layer.shadow
+            window.level = .init(NSWindow.Level.floating.rawValue + index); window.appearance = NSApp.appearance; window.ignoresMouseEvents = true
+            let hosting = NSHostingView(rootView: layer.view.ignoresSafeArea()); hosting.sizingOptions = []
+            window.contentView = hosting; window.setFrame(frame, display: true); window.orderFrontRegardless()
+            window.makeFirstResponder(nil)
+            return window
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        var numbers = windows.reversed().map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+        let image = unsafeBitCast(symbol, to: Capture.self)(CGRect(x: left, y: screen.frame.maxY - top, width: size.width, height: size.height), CFArrayCreate(nil, &numbers, numbers.count, nil), 0)?.takeRetainedValue()
+        for window in windows { window.orderOut(nil); window.contentView = nil }
+        let area = CGRect(x: 0, y: 0, width: width.rounded(), height: (width * size.height / size.width).rounded()), scale = width / size.width
+        guard let image, let context = CGContext(data: nil, width: Int(area.width), height: Int(area.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
+        context.interpolationQuality = .high
+        context.addPath(CGPath(roundedRect: area, cornerWidth: corner * scale, cornerHeight: corner * scale, transform: nil)); context.clip()
+        context.draw(image, in: area)
+        // A thin rim, so that a black display stands out on a dark page.
+        context.addPath(CGPath(roundedRect: area.insetBy(dx: scale / 2, dy: scale / 2), cornerWidth: (corner - 0.5) * scale, cornerHeight: (corner - 0.5) * scale, transform: nil))
+        context.setStrokeColor(CGColor(gray: 0.55, alpha: 0.45)); context.setLineWidth(scale); context.strokePath()
+        guard let result = context.makeImage(), let png = NSBitmapImageRep(cgImage: result).representation(using: .png, properties: [:]) else { throw CocoaError(.fileWriteUnknown) }
+        let file = folder.appendingPathComponent("\(name).png")
+        try png.write(to: file)
+        print(file.path)
+    }
+
     /// Photographs two windows of this program, the view and what lies behind it. No other window is in the picture, so macOS asks for no permission.
     @MainActor private static func live(_ view: some View, _ size: CGSize, _ ground: some View, _ store: DynoStore, _ folder: URL, _ name: String) async throws {
         typealias Capture = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
@@ -243,9 +382,80 @@ import SwiftUI
     }
 }
 
+/// A desktop picture made for the README: a low sun over hills, in the evening or in the morning.
+private struct PageWallpaper: View {
+    let dark: Bool
+    /// The height of the whole picture. A view that is less high shows the upper part.
+    let floor: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            func color(_ hex: UInt32, _ opacity: Double = 1) -> Color { Color(.sRGB, red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255, opacity: opacity) }
+            let width = size.width, unit = floor / 600
+            let sky: [UInt32] = dark ? [0x3B1E63, 0x8A2F6F, 0xDB4C5E, 0xFF8E5E, 0xFFC78A] : [0x7FB7E6, 0xB4D3EE, 0xF6DDD6, 0xFFD0B0, 0xFFBE94]
+            context.fill(Path(CGRect(x: 0, y: 0, width: width, height: floor)), with: .linearGradient(Gradient(colors: sky.map { color($0) }), startPoint: .zero, endPoint: CGPoint(x: width * 0.12, y: floor * 0.86)))
+            let sun = CGPoint(x: width * 0.76, y: floor * 0.5), radius = 118 * unit
+            context.fill(Path(ellipseIn: CGRect(x: sun.x - radius * 4, y: sun.y - radius * 4, width: radius * 8, height: radius * 8)), with: .radialGradient(Gradient(colors: [color(0xFFF1D0, 0.55), color(0xFFF1D0, 0)]), center: sun, startRadius: radius, endRadius: radius * 4))
+            context.fill(Path(ellipseIn: CGRect(x: sun.x - radius, y: sun.y - radius, width: radius * 2, height: radius * 2)), with: .color(color(dark ? 0xFFE3B0 : 0xFFF6E3)))
+            let ranges: [(Double, Double, Double, Double, UInt32, UInt32)] = dark
+                ? [(0.64, 34, 5.2, 0.4, 0xC23F62, 0x9A2F63), (0.74, 28, 7.4, 2.2, 0x8C2A62, 0x5F1F57), (0.83, 24, 6.1, 4.0, 0x57204F, 0x35143F), (0.92, 16, 8.3, 1.1, 0x2B1138, 0x1A0B28)]
+                : [(0.64, 34, 5.2, 0.4, 0xF2AFA0, 0xE69A98), (0.74, 28, 7.4, 2.2, 0xD98A92, 0xBE7590), (0.83, 24, 6.1, 4.0, 0xA5698E, 0x855A88), (0.92, 16, 8.3, 1.1, 0x6E4F80, 0x553F6E)]
+            for (base, height, length, offset, upper, lower) in ranges {
+                var path = Path()
+                path.move(to: CGPoint(x: 0, y: floor + 2))
+                for step in 0...160 {
+                    let part = Double(step) / 160, wave = sin(part * length + offset) + 0.42 * sin(part * length * 2.3 + offset * 2)
+                    path.addLine(to: CGPoint(x: width * part, y: floor * base + height * unit * wave))
+                }
+                path.addLine(to: CGPoint(x: width, y: floor + 2)); path.closeSubpath()
+                context.fill(path, with: .linearGradient(Gradient(colors: [color(upper), color(lower)]), startPoint: CGPoint(x: 0, y: floor * base - height * unit), endPoint: CGPoint(x: 0, y: floor * min(1, base + 0.2))))
+            }
+        }
+    }
+}
+
+/// The black edge of a display with its notch, in front of everything else.
+private struct DisplayEdge: View {
+    let notch: CGSize, edge: CGFloat
+    /// All four sides, or only the upper one.
+    let whole: Bool
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            if whole {
+                GeometryReader { area in
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: area.size))
+                        path.addRoundedRect(in: CGRect(origin: .zero, size: area.size).insetBy(dx: edge, dy: edge), cornerSize: CGSize(width: 16, height: 16), style: .continuous)
+                    }.fill(.black, style: FillStyle(eoFill: true))
+                }
+            } else {
+                Color.black.frame(height: edge)
+            }
+            UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10, style: .continuous).fill(.black).frame(width: notch.width, height: notch.height + edge)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct PageMenuBar: View {
+    let dark: Bool
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Text("Notes").fontWeight(.bold)
+            ForEach(["File", "Edit", "Format", "View", "Window"], id: \.self) { Text($0) }
+            Spacer()
+            Image(systemName: "wifi"); Image(systemName: "battery.75percent")
+            Text("Sat 31 Oct  \(Date.now.formatted(date: .omitted, time: .shortened))")
+        }
+        .font(.system(size: 13, weight: .medium)).foregroundStyle(dark ? .white : .black.opacity(0.85))
+        .padding(.horizontal, 16).frame(maxHeight: .infinity)
+    }
+}
+
 /// Everything shown in the pictures. None of it comes from the user's data.
 @MainActor private enum Fixtures {
-    static let now = Date(timeIntervalSince1970: 1793422800)
+    static let now = CommandLine.arguments.contains("page") ? Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 10, minute: 18)) ?? Date() : Date(timeIntervalSince1970: 1793422800)
     static let snippets = [
         Snippet(name: "Email signature", text: "Best wishes,\nAsha", keyword: ";sig"), Snippet(name: "Meeting notes", text: "# {argument name=\"Topic\"}\n{date}\n\nDecisions\n- {cursor}", keyword: ";mtg"),
         Snippet(name: "Support reply", text: "Thank you for writing. I will look into it today and get back to you.", keyword: ";thx")
@@ -256,6 +466,7 @@ import SwiftUI
     ]
     static let links = #"[{"title":"How paper is made","address":"https://example.com/paper","note":"For the weekend","read":false},{"title":"A short history of tea","address":"https://example.org/tea","note":"","read":false},{"title":"Notes on typography","address":"https://example.net/type","note":"","read":true}]"#
 
+    static let song = YouTubeState(title: "Low Tide", author: "The Paper Lanterns", paused: false, position: 76, duration: 214, url: "https://www.youtube.com")
     static func track(paused: Bool) -> YouTubeState { YouTubeState(title: "A little space to think", author: "Sample playback · design fixture", paused: paused, position: 76, duration: 240, url: "https://www.youtube.com") }
     static func events(from now: Date) -> [UpcomingEvent] {
         [
@@ -269,7 +480,7 @@ import SwiftUI
         store.state.preferences.appearance = appearance
         store.state.preferences.onboardingComplete = true
         store.state.preferences.reduceMotion = true
-        store.state.preferences.glass = CommandLine.arguments.contains("glass") // Offscreen pictures cannot show it.
+        store.state.preferences.glass = ["glass", "page"].contains { CommandLine.arguments.contains($0) } // Offscreen pictures cannot show it.
         store.state.preferences.launcher.clipboardEnabled = true
         store.media.connected = true
         store.now = now

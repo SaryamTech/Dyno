@@ -25,4 +25,10 @@ xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SD
   -D DYNO_HOSTED -parse-as-library -I "$BUILD" -L "$BUILD" -lDynoCore \
   $(swift_sources Sources/Dyno) Tests/DynoCoreTests/StandInHotkeys.swift scripts/RenderDesign.swift -o "$RENDER_APP/Contents/MacOS/RenderDesign"
 rm -rf "$BUILD/data"
+# In the pictures of the README it is always about ten in the morning.
+if [[ " $* " == *" page "* ]]; then
+  HOURS=$(( 10 - 10#$(date -u +%H) ))
+  [ "$HOURS" -ge -12 ] || HOURS=$(( HOURS + 24 ))
+  [ "$HOURS" -lt 0 ] && export TZ="Etc/GMT+$(( -HOURS ))" || export TZ="Etc/GMT-$HOURS"
+fi
 DYNO_DATA_DIR="$BUILD/data" DYNO_RESOURCES="$PWD/Sources/Dyno/Resources" "$RENDER_APP/Contents/MacOS/RenderDesign" "${1:-$BUILD/images}" "${@:2}"
