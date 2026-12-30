@@ -81,13 +81,21 @@ It also arranges windows, searches the menus of the app in front, takes dictatio
 
 ## Install
 
+**With Homebrew:**
+
+```sh
+brew install --cask saryamtech/tap/dyno
+```
+
+**Or manually:**
+
 1. Download the **DMG** from [Releases](https://github.com/SaryamTech/Dyno/releases/latest) and open it.
 2. Drag Dyno onto Applications.
 3. Open it. A short welcome shows you around.
 
 Dyno needs macOS 14 or newer and Apple Silicon. Liquid Glass needs macOS 26; older versions show a frosted look. The download is signed by Saryam Engineering Private Limited and notarized by Apple.
 
-**To update,** quit Dyno, drag the new version onto Applications and choose Replace. Your settings, notes and permissions stay. Dyno looks for a new version once a day and tells you; you can switch that off in Settings → Updates.
+**To update,** run `brew upgrade --cask saryamtech/tap/dyno` (or quit Dyno, drag the new DMG onto Applications and choose Replace). Your settings, notes and permissions stay. Dyno looks for a new version once a day and tells you; you can switch that off in Settings → Updates.
 
 ## Private by design
 
