@@ -81,7 +81,9 @@ final class IslandPanel: CuedPanel {
         timer.tolerance = 10
         RunLoop.main.add(timer, forMode: .common)
         fullscreenTimer = timer
-        if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in Task { @MainActor in self?.collapse() } }) { monitors.append(outside) }
+        if let outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            Task { @MainActor in self?.handleGlobalClick() }
+        }) { monitors.append(outside) }
         if let inside = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown, .swipe, .scrollWheel], handler: { [weak self] event in self?.handles(event) == true ? nil : event }) { monitors.append(inside) }
         layout(animated: false)
         panel.orderFrontRegardless()
@@ -140,6 +142,17 @@ final class IslandPanel: CuedPanel {
         guard store.expanded, panel.attachedSheet == nil else { return }
         store.expanded = false
     }
+    /// Only dismisses when a global click lands genuinely outside the island and its owned panels.
+    func shouldCollapseOnGlobalClick(at point: CGPoint = NSEvent.mouseLocation) -> Bool {
+        guard store.expanded, panel.attachedSheet == nil else { return false }
+        if store.metrics.frame.contains(point) { return false }
+        if NSColorPanel.shared.isVisible, NSColorPanel.shared.frame.contains(point) { return false }
+        return true
+    }
+    private func handleGlobalClick() {
+        guard shouldCollapseOnGlobalClick() else { return }
+        collapse()
+    }
     private func navigateTabs(_ direction: Int) {
         let tabs = store.visibleTabs
         guard !tabs.isEmpty else { return }
@@ -164,13 +177,17 @@ final class IslandPanel: CuedPanel {
             return true
         }
         guard event.type == .scrollWheel else { return false }
-        // Let momentum and nested horizontal scroll views (such as Weather's place bar) scroll uninterrupted.
-        guard event.momentumPhase.isEmpty, !isOverHorizontalScrollView(event) else { return false }
+        // Keep momentum tracking vertical velocity so rapid repeat flicks in tall pages never stall, and never swallow momentum or nested horizontal scrollers.
+        if !event.momentumPhase.isEmpty {
+            _ = swipeTracker.consume(horizontal: event.scrollingDeltaX, vertical: event.scrollingDeltaY, timestamp: event.timestamp, momentum: true)
+            return false
+        }
+        guard !isOverHorizontalScrollView(event) else { return false }
         let phase = event.phase
         let boundary = phase.contains(.mayBegin) || phase.contains(.began) || phase.contains(.ended) || phase.contains(.cancelled)
         let direction = swipeTracker.consume(
             horizontal: event.scrollingDeltaX, vertical: event.scrollingDeltaY,
-            timestamp: event.timestamp, began: phase.contains(.began),
+            timestamp: event.timestamp, began: phase.contains(.began) || phase.contains(.mayBegin),
             ended: phase.contains(.ended) || phase.contains(.cancelled),
             momentum: false, phased: !phase.isEmpty)
         if let direction { navigateTabs(direction); return true }

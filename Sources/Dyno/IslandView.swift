@@ -53,6 +53,7 @@ struct IslandView: View {
             }
         }
         .frame(width: store.metrics.frame.width, height: store.metrics.frame.height, alignment: .top)
+        .background { silhouette.fill(Color.white.opacity(0.005)) }
         .clipShape(silhouette)
         .background { DynoBackdrop(outline: silhouette, notch: store.metrics.notchWidth > 0 ? store.metrics.headerHeight : 0) }
         .contentShape(silhouette)
@@ -70,7 +71,7 @@ struct IslandView: View {
         .animation(reduceMotion ? nil : IslandMotion.curve, value: store.metrics)
         .animation(reduceMotion ? nil : IslandMotion.curve, value: store.tab)
         .onHover { hovering in
-            if store.hovering != hovering { store.hovering = hovering }
+            if !store.expanded, store.hovering != hovering { store.hovering = hovering }
         }
         .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
             store.tab = .shelf
@@ -186,7 +187,7 @@ struct IslandTabBar: View {
     @Namespace private var navigationAnimation
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(store.visibleTabs) { tab in
                 Button {
                     // The focus may be on another tab or on something that goes with the old page. After a click, Tab starts again at the top.
@@ -202,6 +203,7 @@ struct IslandTabBar: View {
                                 .matchedGeometryEffect(id: "activeTab", in: navigationAnimation)
                         }
                     }
+                    .padding(.horizontal, 1).padding(.vertical, 3)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(DynoPlainButtonStyle(radius: 16, outset: 0))
@@ -214,7 +216,10 @@ struct IslandTabBar: View {
                 .accessibilityAddTraits(store.tab == tab ? [.isSelected] : [])
                 .help(tab.title)
             }
-        }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 14).focusSection()
+        }
+        .padding(.horizontal, 20).padding(.top, 5).padding(.bottom, 11)
+        .background(Color.white.opacity(0.005))
+        .focusSection()
     }
 }
 

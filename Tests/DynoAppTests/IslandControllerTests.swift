@@ -100,4 +100,19 @@ import DynoCore
         for _ in 0..<200 where !completed { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(completed)
     }
+    @MainActor func testGlobalClickInsideIslandNeverCollapses() {
+        let (island, services) = island(), store = services.store
+        defer { island.close() }
+        island.show(.settings)
+        XCTAssertTrue(store.expanded)
+        let frame = store.metrics.frame
+        // Center, bottom nav bar margin, and near left/right edges inside the island never dismiss it.
+        XCTAssertFalse(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.midX, y: frame.midY)))
+        XCTAssertFalse(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.midX, y: frame.minY + 4)))
+        XCTAssertFalse(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.minX + 6, y: frame.minY + 20)))
+        // Only clicks genuinely outside the island on the screen collapse it.
+        XCTAssertTrue(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.midX, y: frame.minY - 20)))
+        XCTAssertTrue(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.minX - 20, y: frame.midY)))
+        island.collapse()
+    }
 }

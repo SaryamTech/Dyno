@@ -13,7 +13,7 @@ import UserNotifications
     @Published var expanded = false {
         didSet {
             guard expanded != oldValue else { return }
-            if expanded { now = Date(); preparing = false }
+            if expanded { now = Date(); preparing = false; if hovering { hovering = false } }
             syncTheme()
             scheduleTick()
             arrange()

@@ -2,6 +2,10 @@ import AppKit
 import DynoCore
 import SwiftUI
 
+private final class LauncherHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 final class LauncherPanel: CuedPanel {
     var handleKey: (NSEvent) -> Bool = { _ in false }
     var modifiersChanged: (NSEvent.ModifierFlags) -> Void = { _ in }
@@ -61,7 +65,7 @@ final class LauncherPanel: CuedPanel {
             guard NSWorkspace.shared.isVoiceOverEnabled else { return }
             NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
         }
-        let view = NSHostingView(rootView: DynoThemedRoot(theme: store.theme) { LauncherView(model: model, clipsOuter: false) }.environmentObject(store))
+        let view = LauncherHostingView(rootView: DynoThemedRoot(theme: store.theme) { LauncherView(model: model, clipsOuter: false) }.environmentObject(store))
         view.sizingOptions = []
         view.focusRingType = .none
         view.wantsLayer = true

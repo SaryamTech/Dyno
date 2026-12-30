@@ -405,6 +405,17 @@ import Foundation
         XCTAssertTrue(tracker.isHorizontal, "Clean horizontal gesture locks horizontal")
         XCTAssertEqual(tracker.consume(horizontal: -35, vertical: 1, timestamp: 2.02), 1)
     }
+    func testFastVerticalMomentumResistsAccidentalHorizontalLock() {
+        var tracker = IslandSwipeTracker()
+        XCTAssertNil(tracker.consume(horizontal: 0, vertical: -40, timestamp: 1, began: true))
+        XCTAssertNil(tracker.consume(horizontal: 0, vertical: -50, timestamp: 1.02, ended: true))
+        XCTAssertNil(tracker.consume(horizontal: 0, vertical: -30, timestamp: 1.08, momentum: true))
+        // Rapid repeat flick during coasting with slight diagonal drift stays unlocked and never swallows scroll.
+        XCTAssertNil(tracker.consume(horizontal: -24, vertical: -6, timestamp: 1.12, began: true))
+        XCTAssertFalse(tracker.isHorizontal)
+        XCTAssertNil(tracker.consume(horizontal: -4, vertical: -30, timestamp: 1.14))
+        XCTAssertFalse(tracker.isHorizontal)
+    }
     func testSystemMediaSnapshotMapsNativePlayer() throws {
         let data = Data("""
         {"title":"Test song","artist":"Artist","playing":true,"processIdentifier":123,"bundleIdentifier":"com.apple.Music","elapsedTime":12,"elapsedTimeNow":14,"duration":120}

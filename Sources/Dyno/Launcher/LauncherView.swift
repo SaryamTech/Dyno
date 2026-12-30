@@ -15,8 +15,10 @@ struct LauncherView: View {
             .font(.system(size: 13))
         ZStack {
             DynoBackdrop(outline: shape)
+            shape.fill(Color.white.opacity(0.005))
             if clipsOuter { content.clipShape(shape) } else { content }
         }
+        .contentShape(shape)
         .overlay(shape.strokeBorder(DynoPalette.ink.opacity(0.13)).allowsHitTesting(false))
     }
 }
@@ -93,6 +95,7 @@ private struct LauncherBody: View {
                     .foregroundStyle(selected ? accent.color : DynoPalette.secondary)
                     .padding(.horizontal, selected ? 10 : 8).frame(height: 26)
                     .background { if selected { Capsule().fill(accent.color.opacity(0.12)).matchedGeometryEffect(id: "tab", in: tabs) } }
+                    .padding(.vertical, 3)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).focusable(false).help(tab.title)
