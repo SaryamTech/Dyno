@@ -85,7 +85,7 @@ private struct LauncherBody: View {
 
     private var footer: some View {
         HStack(spacing: 2) {
-            ForEach(LauncherTab.allCases) { tab in
+            ForEach(model.visibleTabs) { tab in
                 let selected = tab == model.tab && model.pages.isEmpty
                 Button { model.open(tab) } label: {
                     HStack(spacing: 5) {

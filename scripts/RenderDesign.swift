@@ -119,13 +119,9 @@ import SwiftUI
             }
 
             // The open island.
-            for tab in [IslandTab.overview, .timers, .weather, .media, .focus] {
+            for tab in [IslandTab.overview, .focus, .shelf, .notes] {
                 store.state.timers = []
-                if tab == .timers {
-                    store.state.timers = [("Tea", 300.0, 48.0), ("Laundry", 2700, 600)].map { name, duration, gone in
-                        var timer = Countdown(name: name, duration: duration); timer.start(at: Fixtures.now.addingTimeInterval(-gone)); return timer
-                    }
-                }
+                store.focusSubtab = .focus
                 if tab == .focus {
                     // A session that runs, after two others today and some on the days before.
                     let sessions = [(-74.0, 50.0), (-49, 25), (-48, 25), (-26, 25), (-2, 25), (-1, 25)].map { FocusSession(endedAt: Date().addingTimeInterval($0 * 3600), duration: $1 * 60, task: "Design review") }
@@ -258,7 +254,7 @@ import SwiftUI
         var scenarios: [(String, IslandTab, Bool, Bool)] = IslandTab.allCases.map { ($0.rawValue, $0, true, false) } + [("controls", .overview, true, false), ("onboarding", .overview, true, false), ("idle", .overview, false, false)]
         if !mainOnly {
             scenarios += [
-                ("settings-blue", .settings, true, false), ("focus-blue", .focus, true, false), ("weather-custom", .weather, true, false), ("notes-custom", .notes, true, false),
+                ("settings-blue", .settings, true, false), ("focus-blue", .focus, true, false), ("shelf-custom", .shelf, true, false), ("notes-custom", .notes, true, false),
                 ("hover", .overview, false, true), ("idle-playing", .overview, false, false), ("idle-paused", .overview, false, false),
                 ("floating-playing", .overview, false, false), ("floating-paused", .overview, false, false),
                 ("idle-hover-playing", .overview, false, true), ("idle-hover-paused", .overview, false, true),
@@ -297,7 +293,6 @@ import SwiftUI
         store.calendar.events = Fixtures.events(from: Date())
         // Paused, so that nothing from the real clipboard is recorded.
         store.state.preferences.launcher.clipboardPaused = true
-        store.state.preferences.launcher.extensionsEnabled = true
         services.library.edit { library in
             library.snippets = Fixtures.snippets
             library.configure("dyno:clipboard") { $0.favourite = true; $0.alias = "cb" }
@@ -317,7 +312,7 @@ import SwiftUI
         }
         /// Opens a page by its identifier. Running the first search result could start a real app.
         func open(_ id: String) {
-            guard id.hasPrefix("dyno:") || id.hasPrefix("extension:"), let item = services.entry(id)?.item, let action = item.actions().first else { return }
+            guard id.hasPrefix("dyno:"), let item = services.entry(id)?.item, let action = item.actions().first else { return }
             model.perform(action, for: item)
         }
 
@@ -327,7 +322,6 @@ import SwiftUI
         try await shot("currency", .all, "120 usd in inr")
         try await shot("actions", .all, "clipboard") { model.toggleDrawer() }
         try await shot("confirm", .all, "empty the trash") { if let item = services.entry("system:trash.empty")?.item, let action = item.actions().first, action.confirmation != nil { model.perform(action, for: item) } }
-        try await shot("apps", .apps)
         try await shot("files", .files)
         try await shot("clipboard", .clipboard)
         store.state.preferences.launcher.clipboardEnabled = false
@@ -335,7 +329,7 @@ import SwiftUI
         store.state.preferences.launcher.clipboardEnabled = true
         try await shot("snippets", .snippets)
         try await shot("emoji", .emoji)
-        try await shot("windows", .windows)
+        try await shot("windows", settle: 0.2) { open("dyno:windows") }
         try await shot("ask-setup", .ask)
         try await shot("calendar", settle: 0.2) { open("dyno:calendar") }
         try await shot("form", settle: 0.2) { open("dyno:snippet") }
@@ -346,13 +340,6 @@ import SwiftUI
         talk.messages = Fixtures.talk
         try await shot("ask-answer") { services.chat.open(talk, services) }
         store.state.preferences.launcher.chat.service = nil
-
-        let package = try ExtensionPackage.read(URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Examples/Extensions/reading-list"))
-        try await shot("extension-trust") { services.extensions.askForTrust(package, update: false) }
-        try ExtensionStorage("reading-list").set("item:links", Fixtures.links)
-        services.preferences.extensions = [ExtensionGrant(folder: package.folder.path, digest: package.digest)]
-        for _ in 0..<100 where services.entry("extension:reading-list:list") == nil { try await Task.sleep(for: .milliseconds(20)) }
-        try await shot("extension", settle: 0.6) { open("extension:reading-list:list") }
         model.didHide()
     }
 
@@ -499,11 +486,6 @@ private struct PageMenuBar: View {
         store.system.hasVolumeControl = true
         store.system.hasMicrophoneControl = true
         store.system.outputName = "MacBook Pro Speakers"
-        let weather = """
-        {"current":{"time":"2026-10-31T12:00","temperature_2m":18.5,"relative_humidity_2m":65,"is_day":1,"weather_code":61,"wind_speed_10m":12},"hourly":{"time":["2026-10-31T12:00","2026-10-31T13:00","2026-10-31T14:00","2026-10-31T15:00","2026-10-31T16:00","2026-10-31T17:00","2026-10-31T18:00","2026-10-31T19:00"],"temperature_2m":[18.5,19,19.4,18.8,17.5,16.1,15.2,14.6],"weather_code":[61,61,3,2,2,3,61,61],"precipitation_amount":[0.8,0.4,0,0,0,0,0.3,0.6],"precipitation_period_hours":[1,1,1,1,1,1,1,1],"daylight":[true,true,true,true,true,false,false,false]},"daily":{"time":["2026-10-31","2026-11-01","2026-11-02","2026-11-03","2026-11-04"],"weather_code":[61,3,0,2,61],"temperature_2m_max":[20,17,16,15,14],"temperature_2m_min":[12,10,7,8,9]},"timezone":"Europe/London","provider":"metNorway","attribution":{"serviceName":"MET Norway","legalPageURL":"https://api.met.no/doc/License","licenseURL":"https://creativecommons.org/licenses/by/4.0/"}}
-        """
-        store.state.locations = [WeatherLocation(id: 1, name: "London", latitude: 51.5, longitude: -0.12)]
-        store.state.weatherCache["1"] = WeatherCache(forecast: try JSONDecoder().decode(WeatherForecast.self, from: Data(weather.utf8)), fetchedAt: store.now)
         return store
     }
     /// The files Dyno reads at start: clipboard items and exchange rates.

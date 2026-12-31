@@ -1,14 +1,29 @@
 import AppKit
 import Combine
+import CoreGraphics
 import DynoCore
 import ServiceManagement
 import UniformTypeIdentifiers
 import UserNotifications
 
+enum FocusSubtab: String, CaseIterable, Identifiable {
+    case focus, breaks, timers, stopwatch
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .focus: return "Focus"
+        case .breaks: return "Breaks"
+        case .timers: return "Timers"
+        case .stopwatch: return "Stopwatch"
+        }
+    }
+}
+
 @MainActor final class DynoStore: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     @Published var state: SavedState { didSet { syncTheme() } }
     /// Choosing any tab leaves the controls, so that Overview always leads back to the dashboard.
     @Published var tab: IslandTab = .overview { didSet { if showingControls { showingControls = false } else if tab != oldValue { arrange() } } }
+    @Published var focusSubtab: FocusSubtab = .focus
     @Published var showingControls = false { didSet { if showingControls != oldValue { arrange() } } }
     @Published var expanded = false {
         didSet {
@@ -21,6 +36,8 @@ import UserNotifications
     }
     /// Runs after every change that can move or resize the island. The window's owner sets it.
     var arranged: () -> Void = {}
+    /// Syncs the opt-in local MCP server when preferences change. Wired by AppDelegate.
+    var syncMCP: () -> Void = {}
     /// The first page exists for a moment without being visible. See `prepare`.
     @Published private(set) var preparing = false { didSet { if preparing != oldValue { syncTheme() } } }
     @Published var hovering = false { didSet { if hovering != oldValue { arranged() } } }
@@ -32,43 +49,40 @@ import UserNotifications
     /// The time the views show. It only moves while something on screen depends on it.
     @Published var now = Date()
     @Published var toast: String?
-    @Published var weatherError: String?
-    @Published var loadingWeather = false
     @Published var fileImportCount = 0
+    @Published var shelfBusy = false
     @Published var notificationStatus = "Not requested"
     @Published var loginError: String?
     @Published private(set) var loginEnabled = false
+    @Published var eyeBreak = EyeBreakEngine()
+    @Published var previewingSound = false { didSet { updateFocusSound() } }
+    @Published var mcpRunning = false
+    @Published var mcpError: String?
+    var inFullscreenApp = false
+
     let theme: DynoThemeState
     let system = SystemService()
     let calendar = CalendarService()
     let media = MediaService()
     let monitor = SystemMonitor()
-    private let metronome = FocusMetronome()
+    private let soundEngine = FocusSoundEngine()
     private let storageQueue = DispatchQueue(label: "com.Saryam.Dyno.storage", qos: .utility)
     private var ticker: Timer?
     private var ticking = false
     private var saveTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
-    private var pendingWeatherIDs: Set<Int> = []
-    private var nextWeatherAttempt = Date.distantPast
     var nextUpdateCheck = Date.distantPast
     private var lastSystemUpdate = Date.distantPast
     private var lastBluetoothUpdate = Date.distantPast
     private var lastCalendarUpdate = Date.distantPast
+    private var lastCallCheck = Date.distantPast
+    private var cachedCallActive = false
     private var storageWritable = true
     private var canScheduleNotifications = false
     let supportURL: URL
     var stateURL: URL { supportURL.appendingPathComponent("state.json") }
     var shelfURL: URL { supportURL.appendingPathComponent("Shelf", isDirectory: true) }
-    var selectedLocation: WeatherLocation? {
-        state.locations.first { $0.id == state.selectedLocationID } ?? state.locations.first
-    }
-    var currentWeather: WeatherCache? {
-        selectedLocation.flatMap { location in
-            guard let cache = state.weatherCache[String(location.id)], cache.forecast.provider == "metNorway" else { return nil }
-            return cache
-        }
-    }
+
     var visibleTabs: [IslandTab] {
         IslandTab.allCases.filter { !state.preferences.isHidden($0) || $0 == .settings }
     }
@@ -97,10 +111,6 @@ import UserNotifications
         switch tab {
         case .overview: return showingControls ? .controls : .glance
         case .focus: return .focus
-        case .timers: return .timers
-        case .weather: return .weather
-        case .media: return .media
-        case .clipboard: return .clipboard
         case .shelf: return .shelf
         case .notes: return .notes
         case .settings: return .settings
@@ -126,7 +136,6 @@ import UserNotifications
         calendar.integrationsEnabled = !needsOnboarding
         if preview { storageWritable = false; media.connected = false; calendar.integrationsEnabled = false; return }
         loginEnabled = SMAppService.mainApp.status == .enabled
-        BrowserMediaMailbox().disable()
         if startupError != nil { storageWritable = false }
         do { try FileManager.default.createDirectory(at: shelfURL, withIntermediateDirectories: true) }
         catch { startupError = "Cannot create Dyno’s local storage: \(error.localizedDescription)" }
@@ -135,7 +144,7 @@ import UserNotifications
         ticking = true
         system.watchPower { [weak self] in self?.refreshSystem(at: Date()) }
         wake()
-        updateMetronome()
+        updateFocusSound()
         if let startupError { toast = startupError }
     }
 
@@ -144,10 +153,10 @@ import UserNotifications
         if expanded, islandLayout == .glance { monitor.start() } else { monitor.stop() }
         arranged()
     }
-    /// A second while something counts or the island is open. Closed and quiet, twice a minute is enough for the slow checks.
+    /// A second while something counts or the island is open. Closed and quiet, twice a minute is enough for slow checks.
     var tickInterval: TimeInterval {
-        if expanded || state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) { return 1 }
-        return media.connected && media.browser != .system ? 10 : 30
+        if expanded || state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) || state.preferences.eyeBreak.enabled || eyeBreak.isOnBreak { return 1 }
+        return 30
     }
     private func scheduleTick() {
         guard ticking, ticker?.isValid != true || ticker?.timeInterval != tickInterval else { return }
@@ -167,7 +176,8 @@ import UserNotifications
     func changed(reschedule: Bool = false) {
         now = Date()
         calendar.integrationsEnabled = !needsOnboarding
-        updateMetronome()
+        updateFocusSound()
+        syncMCP()
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
@@ -196,15 +206,15 @@ import UserNotifications
     /// Flushes any pending write synchronously before Dyno terminates.
     func saveNow() {
         saveTask?.cancel()
+        soundEngine.stop()
         save()
         storageQueue.sync {}
     }
 
     func tick(_ date: Date) {
-        let counting = state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) || expanded && state.stopwatch.isRunning
-        if counting || expanded && !Calendar.current.isDate(date, equalTo: now, toGranularity: .minute) { now = date }
+        let counting = state.focus.clock.isRunning || state.timers.contains(where: \.isRunning) || (expanded && state.stopwatch.isRunning) || eyeBreak.isOnBreak
+        if counting || (expanded && !Calendar.current.isDate(date, equalTo: now, toGranularity: .minute)) { now = date }
         var didChange = false
-        // Calling a mutating function on published state redraws every view, so only running clocks are touched.
         for index in state.timers.indices where state.timers[index].isRunning {
             if state.timers[index].tick(at: date) {
                 completion("\(state.timers[index].name) finished")
@@ -224,6 +234,29 @@ import UserNotifications
         }
         if didChange { changed(reschedule: true) }
         guard !needsOnboarding else { return }
+
+        // Smart 20-20-20 eye-break tracking (active only when enabled or mid-break).
+        if state.preferences.eyeBreak.enabled || eyeBreak.isOnBreak {
+            let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+            if state.preferences.eyeBreak.smartPauseOnCalls, date.timeIntervalSince(lastCallCheck) >= 3 {
+                lastCallCheck = date
+                cachedCallActive = SystemService.isMicrophoneInUse()
+            }
+            let wasWarning = eyeBreak.isWarning
+            if let event = eyeBreak.tick(at: date, config: state.preferences.eyeBreak, idleSeconds: idle, inFullscreen: inFullscreenApp, callActive: cachedCallActive) {
+                switch event {
+                case .breakStarted:
+                    NotificationCenter.default.post(name: .dynoEyeBreakStarted, object: nil)
+                case .breakEnded:
+                    if state.preferences.sound { NSSound(named: "Tink")?.play() }
+                    showToast("Eye break complete · fresh eyes!")
+                }
+            }
+            if wasWarning != eyeBreak.isWarning { arrange() }
+        } else if eyeBreak.state != .disabled {
+            eyeBreak.reset(at: date, config: state.preferences.eyeBreak)
+        }
+
         if date.timeIntervalSince(lastSystemUpdate) > 10 {
             refreshSystem(at: date)
         }
@@ -233,13 +266,6 @@ import UserNotifications
         }
         checkForUpdateIfDue(date)
         media.keepCurrent(at: date, visible: expanded)
-        if expanded, selectedLocation != nil, date >= nextWeatherAttempt {
-            let age = currentWeather.map { date.timeIntervalSince($0.fetchedAt) } ?? .infinity
-            if age > 900 {
-                nextWeatherAttempt = date.addingTimeInterval(60)
-                Task { await refreshWeather() }
-            }
-        }
         scheduleTick()
     }
 
@@ -306,15 +332,54 @@ import UserNotifications
         }
         changed(reschedule: true)
     }
-    func addTask(_ title: String) {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return }
-        state.checklist.append(ChecklistItem(title: title))
+
+    // MARK: Smart Eye Breaks
+
+    func startEyeBreakNow() {
+        eyeBreak.startBreakNow(at: Date(), config: state.preferences.eyeBreak)
+        scheduleTick()
+        NotificationCenter.default.post(name: .dynoEyeBreakStarted, object: nil)
+    }
+    func snoozeEyeBreak(minutes: Int = 5) {
+        eyeBreak.snooze(minutes: minutes, at: Date(), config: state.preferences.eyeBreak)
+        showToast("Eye break snoozed for \(minutes)m")
+        arrange()
+    }
+    func skipEyeBreak() {
+        eyeBreak.skip(at: Date(), config: state.preferences.eyeBreak)
+        arrange()
+    }
+    func toggleEyeBreakPause() {
+        eyeBreak.togglePause(at: Date(), config: state.preferences.eyeBreak)
+        arrange()
+    }
+
+    // MARK: Tasks & Notes
+
+    /// Parses natural-language due dates ("Call Mom tomorrow 5pm") automatically before saving.
+    func addTask(_ raw: String) {
+        let parsed = NaturalTask.parse(raw)
+        guard !parsed.title.isEmpty else { return }
+        state.checklist.append(ChecklistItem(title: parsed.title, dueAt: parsed.dueAt))
         changed()
     }
+    func addTask(title: String, dueAt: Date?) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        state.checklist.append(ChecklistItem(title: trimmed, dueAt: dueAt))
+        changed()
+    }
+
     func clearFocusHistory() { state.focus.clearHistory(); changed() }
-    private func updateMetronome() {
-        metronome.configure(enabled: !needsOnboarding && state.preferences.metronome && state.focus.phase == .work && state.focus.clock.isRunning, bpm: state.preferences.metronomeBPM)
+
+    private func updateFocusSound() {
+        let active = !needsOnboarding && (previewingSound || (state.focus.phase == .work && state.focus.clock.isRunning))
+        soundEngine.configure(
+            sound: state.preferences.focusSound,
+            enabled: active,
+            volume: state.preferences.focusSoundVolume,
+            bpm: state.preferences.metronomeBPM
+        )
     }
 
     func requestNotifications() async {
@@ -359,51 +424,10 @@ import UserNotifications
         refreshLoginStatus()
     }
 
-    func refreshWeather() async {
-        guard let location = selectedLocation, !pendingWeatherIDs.contains(location.id) else { return }
-        pendingWeatherIDs.insert(location.id)
-        loadingWeather = true
-        defer {
-            pendingWeatherIDs.remove(location.id)
-            loadingWeather = !pendingWeatherIDs.isEmpty
-        }
-        do {
-            let forecast = try await WeatherService.forecast(for: location, cachedTimeZone: state.weatherCache[String(location.id)]?.forecast.timezone)
-            guard state.locations.contains(where: { $0.id == location.id }) else { return }
-            state.weatherCache[String(location.id)] = WeatherCache(forecast: forecast, fetchedAt: Date())
-            if selectedLocation?.id == location.id { weatherError = nil }
-            if selectedLocation?.id == location.id { nextWeatherAttempt = Date().addingTimeInterval(900) }
-            changed()
-        } catch {
-            if selectedLocation?.id == location.id { weatherError = "Weather unavailable: \(error.localizedDescription)" }
-            if selectedLocation?.id == location.id { nextWeatherAttempt = Date().addingTimeInterval(60) }
-        }
-    }
-    func addLocation(_ location: WeatherLocation) {
-        if !state.locations.contains(where: { $0.id == location.id }) { state.locations.append(location) }
-        state.selectedLocationID = location.id
-        nextWeatherAttempt = .distantPast
-        changed()
-        Task { await refreshWeather() }
-    }
-    func selectLocation(_ id: Int) {
-        state.selectedLocationID = id
-        weatherError = nil
-        nextWeatherAttempt = .distantPast
-        changed()
-        Task { await refreshWeather() }
-    }
-    func removeLocation(_ id: Int) {
-        state.locations.removeAll { $0.id == id }
-        state.weatherCache.removeValue(forKey: String(id))
-        if state.selectedLocationID == id { state.selectedLocationID = state.locations.first?.id }
-        changed()
-    }
-    func temperature(_ celsius: Double) -> String {
-        "\(Int((state.preferences.fahrenheit ? celsius * 9 / 5 + 32 : celsius).rounded()))°"
-    }
+    // MARK: Drop Shelf & Local File Tools
 
     func shelfFile(_ item: ShelfItem) -> URL { shelfURL.appendingPathComponent(item.storedName) }
+
     func importFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         fileImportCount += urls.count
@@ -425,6 +449,42 @@ import UserNotifications
             }
         }
     }
+
+    /// Runs an offline PDF or image transformation off the main thread and puts the resulting file(s) straight onto the shelf.
+    func runShelfTool(_ successMessage: @escaping @Sendable ([URL]) -> String, work: @escaping @Sendable (URL) throws -> [URL]) {
+        guard !shelfBusy else { return }
+        shelfBusy = true
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("dyno-tool-\(UUID().uuidString)", isDirectory: true)
+        let targetShelfURL = shelfURL
+        Task {
+            defer {
+                try? FileManager.default.removeItem(at: tempDir)
+                shelfBusy = false
+            }
+            do {
+                let produced: [(ShelfItem, URL)] = try await Task.detached(priority: .userInitiated) {
+                    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                    let outputs = try work(tempDir)
+                    var items: [(ShelfItem, URL)] = []
+                    for output in outputs {
+                        let id = UUID()
+                        let filename = output.lastPathComponent
+                        let storedName = "\(id.uuidString)-\(filename)"
+                        let destination = targetShelfURL.appendingPathComponent(storedName)
+                        try FileManager.default.copyItem(at: output, to: destination)
+                        items.append((ShelfItem(id: id, filename: filename, storedName: storedName), destination))
+                    }
+                    return items
+                }.value
+                for (item, _) in produced { state.shelf.append(item) }
+                changed()
+                showToast(successMessage(produced.map(\.1)))
+            } catch {
+                showToast(error.localizedDescription)
+            }
+        }
+    }
+
     func removeShelfItem(_ item: ShelfItem) {
         do {
             if FileManager.default.fileExists(atPath: shelfFile(item).path) { try FileManager.default.removeItem(at: shelfFile(item)) }
@@ -462,4 +522,5 @@ extension Notification.Name {
     static let dynoSetupFinished = Notification.Name("dynoSetupFinished")
     static let dynoShowWelcome = Notification.Name("dynoShowWelcome")
     static let dynoBreakStarted = Notification.Name("dynoBreakStarted")
+    static let dynoEyeBreakStarted = Notification.Name("dynoEyeBreakStarted")
 }

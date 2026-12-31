@@ -264,9 +264,13 @@ import SwiftUI
         _ = press(model, Key.up)
         XCTAssertEqual(model.selection, model.sections.flatMap(\.items).last?.id)
         _ = press(model, Key.tab)
-        XCTAssertEqual(model.tab, .apps)
+        XCTAssertEqual(model.tab, .files)
         _ = press(model, Key.tab, .shift)
         XCTAssertEqual(model.tab, .all)
+        XCTAssertEqual(model.visibleTabs.count, 5, "Ask tab stays hidden until an AI provider is configured")
+        services.preferences.chat.service = .local
+        XCTAssertEqual(model.visibleTabs.count, 6, "Ask tab appears once an AI provider is configured")
+        services.preferences.chat.service = nil
         model.open(.emoji)
         model.query = "fire"
         XCTAssertEqual(model.selectedItem?.id, "symbol:🔥")
@@ -297,6 +301,11 @@ import SwiftUI
         XCTAssertTrue(model.selectedItem?.answer?.result.hasPrefix("3.1") == true)
         model.query = "timer 10 tea"
         XCTAssertEqual(model.selectedItem?.title, "Start a timer for 10 minutes")
+        model.query = "sha256 hello"
+        XCTAssertEqual(model.selectedItem?.title, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824")
+        model.query = "qr https://github.com/SaryamTech/Dyno"
+        XCTAssertEqual(model.selectedItem?.kind, "QR Code")
+        XCTAssertNotNil(model.detail)
         model.query = "new snippet"
         model.performPrimary()
         return try finish(services)

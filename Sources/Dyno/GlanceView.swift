@@ -19,12 +19,12 @@ struct GlanceView: View {
             DashboardMeters(monitor: monitor)
             HStack(spacing: 10) {
                 clockTile
-                weatherTile
+                eyeBreakTile
                 Button { store.showingControls = true } label: {
                     Image(systemName: "slider.horizontal.3").font(.system(size: 13))
                         .frame(width: 46).frame(maxHeight: .infinity).dynoSurface().contentShape(Rectangle())
                 }.buttonStyle(DynoPlainButtonStyle(radius: 14, outset: 0))
-                    .help("All controls, calendar, reminders and launchers").accessibilityLabel("Open all controls")
+                    .help("All controls, calendar, audio and shortcuts").accessibilityLabel("Open all controls")
             }.frame(height: 46)
         }
     }
@@ -44,7 +44,7 @@ struct GlanceView: View {
                     Text(calendar.eventsAllowed ? "Nothing in the next 24 hours" : "See your next meeting here")
                         .font(.system(size: 12, weight: .medium))
                     Button { store.showingControls = true } label: {
-                        Text(calendar.eventsAllowed ? "Open calendar & reminders" : "Connect Calendar…").font(.system(size: 11)).foregroundStyle(accent.color)
+                        Text(calendar.eventsAllowed ? "Open controls & calendar" : "Connect Calendar…").font(.system(size: 11)).foregroundStyle(accent.color)
                             .contentShape(Rectangle())
                     }.buttonStyle(DynoPlainButtonStyle())
                 }
@@ -72,21 +72,34 @@ struct GlanceView: View {
         let focus = store.state.focus.clock
         let timer = store.nextTimer.flatMap { timer in !focus.isRunning || timer.remaining(at: store.now) <= focus.remaining(at: store.now) ? timer : nil }
         let clock = timer ?? (focus.isRunning ? focus : nil)
-        return Button { store.tab = timer != nil ? .timers : .focus } label: {
-            DashboardStrip(symbol: timer != nil ? "timer" : "circle.dotted", title: clock.map { clockText($0.remaining(at: store.now)) } ?? "Start focus",
-                           detail: timer?.name ?? (focus.isRunning ? store.state.focus.phase.title : "\(store.state.focus.configuration.workMinutes) min"))
+        return Button {
+            store.focusSubtab = timer != nil ? .timers : .focus
+            store.tab = .focus
+        } label: {
+            DashboardStrip(
+                symbol: timer != nil ? "timer" : "circle.dotted",
+                title: clock.map { clockText($0.remaining(at: store.now)) } ?? "Start focus",
+                detail: timer?.name ?? (focus.isRunning ? store.state.focus.phase.title : "\(store.state.focus.configuration.workMinutes) min")
+            )
         }.buttonStyle(DynoPlainButtonStyle(radius: 14, outset: 0)).help(timer != nil ? "Open timers" : "Open focus")
     }
 
-    private var weatherTile: some View {
-        Button { store.tab = .weather } label: {
-            if let location = store.selectedLocation, let cache = store.currentWeather {
-                DashboardStrip(symbol: cache.forecast.condition.symbol(isDay: cache.forecast.current.is_day == 1),
-                               title: store.temperature(cache.forecast.current.temperature_2m), detail: location.name, isNeutral: true)
-            } else {
-                DashboardStrip(symbol: "cloud.sun", title: "Weather", detail: store.selectedLocation == nil ? "Add a place" : "Not loaded yet", isNeutral: true)
+    private var eyeBreakTile: some View {
+        Button {
+            store.focusSubtab = .breaks
+            store.tab = .focus
+        } label: {
+            switch store.eyeBreak.state {
+            case .disabled:
+                DashboardStrip(symbol: "eye", title: "Eye breaks", detail: "Off", isNeutral: true)
+            case .counting(let remaining), .warning(let remaining):
+                DashboardStrip(symbol: "eye", title: clockText(remaining), detail: "Eye break", isNeutral: true)
+            case .onBreak(let remaining):
+                DashboardStrip(symbol: "eye.fill", title: clockText(remaining), detail: "Resting")
+            case .paused(let reason, _):
+                DashboardStrip(symbol: "eye.slash", title: "Eye breaks", detail: reason.label, isNeutral: true)
             }
-        }.buttonStyle(DynoPlainButtonStyle(radius: 14, outset: 0)).help("Open weather")
+        }.buttonStyle(DynoPlainButtonStyle(radius: 14, outset: 0)).help("Open smart eye breaks")
     }
 }
 
@@ -96,7 +109,7 @@ struct IslandPlayerView: View {
     var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 10 : 12) {
+        VStack(alignment: .leading, spacing: compact ? 8 : 12) {
             HStack(spacing: compact ? 9 : 12) {
                 RoundedRectangle(cornerRadius: compact ? 8 : 12, style: .continuous)
                     .fill(accent.color.opacity(0.10))
@@ -104,33 +117,19 @@ struct IslandPlayerView: View {
                         Image(systemName: "play.rectangle.fill").font(.system(size: compact ? 17 : 25)).foregroundStyle(accent.color)
                     }.frame(width: compact ? 36 : 52, height: compact ? 36 : 52)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(media.track?.title ?? "Nothing playing")
                         .font(.system(size: compact ? 14 : 17, weight: .semibold)).lineLimit(compact ? 1 : 2)
-                    Text(media.track?.author ?? (media.browser == .system ? "System Now Playing" : "YouTube"))
+                    Text(media.track?.author ?? (media.connected ? media.sourceName : "Detection paused"))
                         .font(.system(size: compact ? 12 : 13)).foregroundStyle(DynoPalette.secondary).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if let track = media.track {
                 if let duration = track.duration, duration > 0 {
-                    if compact {
-                        let ratio = min(1, max(0, track.position / duration))
-                        Capsule().fill(DynoPalette.elevated)
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(accent.color).scaleEffect(x: ratio, y: 1, anchor: .leading)
-                            }
-                            .frame(height: 2).accessibilityLabel("Playback \(clockText(track.position)) of \(clockText(duration))")
-                    } else {
-                        PlaybackScrubber(position: track.position, duration: duration) { value in
-                            Task { await media.command("seek", position: value) }
-                        }
-                            .disabled(media.busy).accessibilityLabel("Playback position")
-                        HStack {
-                            Text(clockText(track.position))
-                            Spacer()
-                            Text(clockText(duration))
-                        }.font(.system(size: 11, design: .monospaced)).foregroundStyle(DynoPalette.secondary)
+                    PlaybackScrubber(position: track.position, duration: duration) { value in
+                        Task { await media.command("seek", position: value) }
                     }
+                    .disabled(media.busy).accessibilityLabel("Playback position")
                 } else {
                     Text("LIVE").font(.system(size: 10, weight: .semibold)).foregroundStyle(DynoPalette.secondary)
                 }
@@ -140,9 +139,11 @@ struct IslandPlayerView: View {
                     playbackButton("forward.fill", "Next track", action: "next")
                 }.frame(maxWidth: .infinity).disabled(media.busy)
             } else {
-                Text("Bring your soundtrack along.").font(.system(size: compact ? 12 : 13)).foregroundStyle(DynoPalette.secondary)
-                if compact {
-                    MediaOpenButton()
+                Text(media.connected ? "System Now Playing appears here automatically." : "Now Playing detection is paused.")
+                    .font(.system(size: compact ? 12 : 13)).foregroundStyle(DynoPalette.secondary)
+                if !media.connected {
+                    Button("Resume detection") { Task { await media.connect() } }
+                        .buttonStyle(DynoPlainButtonStyle()).foregroundStyle(accent.color).font(.system(size: 12, weight: .medium))
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -170,10 +171,10 @@ private struct PlaybackScrubber: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(DynoPalette.elevated).frame(height: 2)
-                Capsule().fill(accent.color).frame(width: geometry.size.width * fraction, height: 2)
-                Circle().fill(accent.color).frame(width: 6, height: 6)
-                    .offset(x: max(0, geometry.size.width - 6) * fraction)
+                Capsule().fill(DynoPalette.elevated).frame(height: 3)
+                Capsule().fill(accent.color).frame(width: geometry.size.width * fraction, height: 3)
+                Circle().fill(accent.color).frame(width: 7, height: 7)
+                    .offset(x: max(0, geometry.size.width - 7) * fraction)
             }
             .frame(maxHeight: .infinity).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
@@ -196,15 +197,5 @@ private struct PlaybackScrubber: View {
                 @unknown default: break
                 }
             }
-    }
-}
-
-private struct MediaOpenButton: View {
-    @EnvironmentObject private var store: DynoStore
-    var body: some View {
-        Button { store.tab = .media } label: {
-            Label("Open player", systemImage: "arrow.up.right").font(.system(size: 12, weight: .medium))
-                .padding(.vertical, 4).contentShape(Rectangle())
-        }.buttonStyle(DynoPlainButtonStyle())
     }
 }

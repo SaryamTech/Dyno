@@ -4,13 +4,20 @@ import SwiftUI
 
 struct LauncherSettingsView: View {
     enum Section: String, CaseIterable, Identifiable {
-        case general, clipboard, snippets, ai, tools, sync, extensions
+        case general, clipboard, snippets, ai, tools, sync, mcp
         var id: String { rawValue }
-        var title: String { self == .ai ? "AI" : self == .tools ? "Scripts and tools" : rawValue.capitalized }
+        var title: String {
+            switch self {
+            case .ai: return "AI"
+            case .tools: return "Scripts and tools"
+            case .mcp: return "Local MCP"
+            default: return rawValue.capitalized
+            }
+        }
         var symbol: String {
             switch self {
             case .general: return "command"; case .clipboard: return "doc.on.clipboard"; case .snippets: return "text.quote"; case .ai: return "sparkles"
-            case .tools: return "terminal"; case .sync: return "arrow.triangle.2.circlepath"; case .extensions: return "puzzlepiece.extension"
+            case .tools: return "terminal"; case .sync: return "arrow.triangle.2.circlepath"; case .mcp: return "cpu"
             }
         }
     }
@@ -55,7 +62,7 @@ struct LauncherSettingsView: View {
         case .ai: ai
         case .tools: tools
         case .sync: sync
-        case .extensions: ExtensionSettings(services: services, preferences: preferences)
+        case .mcp: mcpSettings
         }
     }
     private var separator: some View { Rectangle().fill(DynoPalette.hairline).frame(height: 1) }
@@ -207,6 +214,35 @@ struct LauncherSettingsView: View {
         note("Snippets, quicklinks, layouts, AI commands, aliases and shortcuts are written to this folder as readable text. Do not keep passwords in snippets. API keys, clipboard history, notes and files are never included.")
         separator
         SettingRow("One file, by hand", titleIsRead: true) { Button("Export…") { services.exportLibrary() }; Button("Import…") { services.importLibrary() } }
+    }
+
+    @ViewBuilder private var mcpSettings: some View {
+        SettingSwitch("Enable Local MCP Server", isOn: Binding(get: { store.state.preferences.mcpEnabled }, set: { store.state.preferences.mcpEnabled = $0; store.changed() }))
+        SettingSwitch("Allow MCP tools to read clipboard history", isOn: Binding(get: { store.state.preferences.mcpAllowClipboard }, set: { store.state.preferences.mcpAllowClipboard = $0; store.changed() }))
+            .disabled(!store.state.preferences.mcpEnabled)
+        HStack(spacing: 8) {
+            Circle().fill(store.mcpRunning ? Color.green : (store.state.preferences.mcpEnabled ? Color.orange : DynoPalette.secondary.opacity(0.4))).frame(width: 8, height: 8)
+            Text(store.mcpRunning ? "Listening on local Unix socket · \(MCPCatalog.tools.count) tools ready" : (store.state.preferences.mcpEnabled ? (store.mcpError ?? "Starting…") : "Off · no local socket open"))
+                .font(.system(size: 12.5)).foregroundStyle(DynoPalette.secondary)
+        }
+        note("Connect Claude Code, Codex, Antigravity, Cursor, or any MCP-compatible AI harness to Dyno. Everything runs strictly on this Mac over an owner-only Unix socket — no network ports are opened.")
+        separator
+        Text("Quick setup").fontWeight(.medium)
+        HStack(spacing: 8) {
+            Button("Copy Claude Code command") { services.output.copy(MCPSetupGuide.claudeCodeCommand()); services.model.report("Copied Claude Code command.") }
+            Button("Copy Codex command") { services.output.copy(MCPSetupGuide.codexCommand()); services.model.report("Copied Codex command.") }
+            Button("Copy JSON config") { services.output.copy(MCPSetupGuide.jsonSnippet()); services.model.report("Copied MCP JSON config.") }
+        }
+        Text(MCPSetupGuide.jsonSnippet()).font(.system(size: 11.5, design: .monospaced)).textSelection(.enabled)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading).dynoSurface(radius: 9)
+        separator
+        Text("Available tools (\(MCPCatalog.tools.count))").fontWeight(.medium)
+        ForEach(MCPCatalog.tools, id: \.name) { tool in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tool.name).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                Text(tool.description).font(.system(size: 11.5)).foregroundStyle(DynoPalette.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

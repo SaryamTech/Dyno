@@ -1,5 +1,28 @@
 import Foundation
 
+/// A currently playing media item reported by macOS Now Playing.
+public struct BrowserMediaTrack: Codable, Equatable, Sendable {
+    public var title: String
+    public var author: String
+    public var paused: Bool
+    public var position: Double
+    public var duration: Double?
+    public var url: String
+
+    public var playbackActionSymbol: String { paused ? "play.fill" : "pause.fill" }
+    public var playbackActionLabel: String { paused ? "Play" : "Pause" }
+    public var playbackStateLabel: String { paused ? "Paused" : "Playing" }
+
+    public init(title: String, author: String, paused: Bool, position: Double, duration: Double?, url: String = "") {
+        self.title = String(title.prefix(1024))
+        self.author = String(author.prefix(512))
+        self.paused = paused
+        self.position = position.isFinite ? max(0, position) : 0
+        self.duration = duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        self.url = String(url.prefix(4096))
+    }
+}
+
 /// What the system says is playing, and when it said so.
 ///
 /// The media helper reports once as a plain object, or as a stream of lines. Both are decoded here.

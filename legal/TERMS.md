@@ -1,12 +1,12 @@
 # Dyno Terms of Use and End-User License Agreement
 
-Document version: 2026-12-30
+Document version: 2026-12-31
 
 Publisher: Saryam Engineering Private Limited ("Saryam"), India. Contact: support@saryam.com.
 
 Registered address: Industrial Plot No. 11, Area III, Nagavalli Amman Koil Street, Maraimalai Nagar, Chengalpattu, Tamil Nadu 603209, India. GSTIN: 33AAPCS9068L1ZJ. Dyno is a free app in this release; displaying the company's GSTIN does not mean an app fee or tax is being charged.
 
-These terms take effect on 30 December 2026. These terms describe Dyno itself, not any separate website, purchase, or third-party service.
+These terms take effect on 31 December 2026. These terms describe Dyno itself, not any separate website, purchase, or third-party service.
 
 ## 1. Agreement and eligibility
 
@@ -22,33 +22,31 @@ Saryam also publishes source code of Dyno. The license in that repository govern
 
 ## 3. What Dyno does, and its limits
 
-Dyno is a macOS utility for timers, focus sessions, notes, file copies, media controls, weather, system information and optional system integrations. It includes a launcher for finding and opening apps and files, calculations, clipboard history, snippets, window management, system commands, scripts, extensions, dictation and AI features that use your own service. It is independently developed and is not affiliated with Alcove, Flow, Apple, Anthropic, OpenAI, a browser vendor, or a media service. Their names and marks belong to their owners. No feature-for-feature parity or endorsement is promised.
+Dyno is a macOS utility for timers, focus sessions, synthesized focus sounds, smart eye-strain and posture breaks, notes, natural-language tasks, a file drop shelf with offline PDF and image tools, media controls, system information, an optional local Model Context Protocol (MCP) server, and optional macOS integrations. It includes a launcher for finding and opening apps and files with plain-English filters, calculations, offline developer micro-tools, clipboard history, snippets, window management, system commands, scripts, screenshot OCR, dictation and AI features that use your own service. It is independently developed and is not affiliated with Alcove, Flow, Apple, Anthropic, OpenAI, or any media service. Their names and marks belong to their owners. No feature-for-feature parity or endorsement is promised.
 
-Timers use the Mac's clock and stored deadlines. Dyno does not wake a sleeping Mac, run while quit, or guarantee delivery of macOS notifications. Do not use it as a safety alarm, emergency service, medical device, or sole record of work or legal obligations. Weather is informational and is not an emergency warning or guarantee of conditions.
+Timers and eye-break reminders use the Mac's clock and stored deadlines. Dyno does not wake a sleeping Mac, run while quit, or guarantee delivery of macOS notifications. Do not use it as a safety alarm, emergency service, medical device, health treatment, or sole record of work or legal obligations.
 
-System media detection uses a private macOS framework through a bundled adapter. It can fail after an OS update, and only sources that publish to macOS Now Playing can appear. Browser fallbacks depend on optional permissions and browser settings. Source-specific play, seek and next controls are not guaranteed. Hardware, multi-display behavior, and integrations can vary by Mac and OS version.
+System media detection uses a private macOS framework through a bundled adapter. It can fail after an OS update, and only sources that publish to macOS Now Playing can appear. Source-specific play, seek and next controls are not guaranteed. Hardware, multi-display behavior, and integrations can vary by Mac and OS version.
 
 Some launcher commands restart the Mac, quit apps, empty the Trash or move an app and its files to the Trash. They act on your instruction after a confirmation. The uninstaller finds files by name and identifier and can be wrong, so check its list before you confirm. While Dyno runs, its launcher normally opens with Command–Space in place of Spotlight; you can turn this off in Launcher settings. Locking the screen and switching off Spotlight's shortcut use private macOS functions that may stop working after an OS update.
 
 AI answers can be wrong, incomplete or unsuitable. Check them before relying on them, and do not use them as professional advice. Currency conversions use daily reference rates, are for information only and must not be used for transactions.
 
-## 4. Your content and permissions
+## 4. Your content, local MCP server, and permissions
 
-You retain rights in your notes, files, tasks and other content. You are responsible for having permission to use it, maintaining backups, and checking an action before confirming it. The file shelf makes independent copies; removing a shelf copy does not remove the original. Removing the app does not automatically remove its Application Support data, Keychain items or files in a sync folder.
+You retain rights in your notes, files, tasks and other content. You are responsible for having permission to use it, maintaining backups, and checking an action before confirming it. The file shelf makes independent copies; removing or transforming a shelf copy does not remove the original. Removing the app does not automatically remove its Application Support data, Keychain items or files in a sync folder.
 
-Calendar, Reminders, Bluetooth, notifications, login registration, browser automation, Accessibility, Microphone, Speech Recognition, Screen Recording and access to your folders are optional or subject to macOS controls. Clipboard history can record other people's information and secrets that you copy; you decide whether to turn it on. Calendar logging can create events and Reminders controls can complete items. Connected accounts may sync those changes through their existing providers. Review macOS prompts before granting access. The app's license is not permission to access another person's accounts, content or device.
+The optional Local MCP Server is off by default. When you turn it on, local AI clients that you configure on this Mac can call Dyno's local tools (such as timers, focus, notes, tasks, shelf, Spotlight search, OCR, and PDF or image tools) over an owner-only Unix socket. Clipboard history access through MCP requires turning on a separate opt-in switch. You are responsible for which local AI tools you connect to Dyno and what those tools send to any external model provider.
+
+Calendar, Reminders, Bluetooth, notifications, login registration, Accessibility, Microphone, Speech Recognition, Screen Recording and access to your folders are optional or subject to macOS controls. Clipboard history can record other people's information and secrets that you copy; you decide whether to turn it on. Calendar logging can create events and Reminders controls can create or complete items. Connected accounts may sync those changes through their existing providers. Review macOS prompts before granting access. The app's license is not permission to access another person's accounts, content or device.
 
 ## 5. Third-party services and software
-
-Weather forecasts use MET Norway's Locationforecast compact API: https://api.met.no/weatherapi/locationforecast/2.0/compact. The forecast data is licensed under Creative Commons Attribution 4.0 International (CC BY 4.0), which permits commercial use with attribution: https://creativecommons.org/licenses/by/4.0/. Provider license information is at https://api.met.no/doc/License; service terms and privacy information are at https://api.met.no/doc/TermsOfService. The Weather screen and Third-Party Notices credit MET Norway and link the license. Dyno converts units, groups forecast samples into daily temperature ranges and uses its own condition illustrations, without Yr icons. Sampled daily ranges can cover only part of a day; unavailable feels-like temperature and precipitation probability are not invented, and available precipitation is shown as an amount for its forecast period. No provider endorsement is implied.
-
-Service limits and conditions apply, and availability may change. MET Norway's limit is 20 requests per second per application across all installations; Saryam must agree with MET Norway before exceeding it. Apple MapKit provides place search and CLGeocoder reverse geocoding resolves a missing place time zone. Forecast requests go directly to MET Norway, without a Saryam weather server or API key. Browser, media, Apple and calendar services are governed by their own terms. The Privacy Notice describes the corresponding requests and local caching.
 
 Exchange rates come from the European Central Bank's euro foreign exchange reference rates. Rates between two other currencies are calculated by Dyno. The bank publishes them for information only and does not endorse Dyno.
 
 AI features work only with a service and key that you provide. Your agreement with that service applies, and you are responsible for its charges and for what you send to it.
 
-Extensions and scripts are third-party programs. You choose, review and approve them, and their authors' terms apply. Dyno supports part of an extension format that other launchers use; not every extension works, and the makers of those launchers do not endorse or support Dyno. Saryam does not check extensions or scripts and is not responsible for them, to the extent permitted by law.
+Scripts are programs you choose, review and approve, and their authors' terms apply. Saryam does not check scripts and is not responsible for them, to the extent permitted by law.
 
 Included open-source components remain subject to their own licenses, which prevail for those components if they conflict with this agreement. See the bundled Third-Party Notices, including the complete MediaRemote Adapter BSD license. Dyno does not grant you rights to third-party content or trademarks.
 

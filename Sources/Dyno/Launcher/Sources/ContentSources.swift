@@ -6,7 +6,7 @@ import SwiftUI
     private unowned let services: LauncherServices
     var changed: (() -> Void)?
     init(services: LauncherServices) { self.services = services }
-    var prompt: String { "Search files by name" }
+    var prompt: String { "Search files or filter (e.g. pdfs last week over 5mb)" }
     var showsDetail: Bool { true }
     var isLoading: Bool { services.files.isSearching }
     func activate() {
@@ -16,13 +16,28 @@ import SwiftUI
     func deactivate() { services.files.changed = {}; services.files.cancel() }
 
     func sections(for query: String) -> [LauncherSection] {
-        services.files.search(query.trimmingCharacters(in: .whitespaces))
-        return [LauncherSection(title: query.count < FileSearch.enough ? "Opened before – type three letters for all files" : "Files", items: services.files.paths.map { FilesSource.item($0, services) })]
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        services.files.search(trimmed)
+        let parsed = SmartFileQuery.parse(trimmed)
+        let title: String
+        if parsed.hasFilters {
+            var parts: [String] = []
+            if let kind = parsed.kind { parts.append(kind.label) }
+            if parsed.modifiedSince != nil { parts.append("recent") }
+            if let min = parsed.minBytes { parts.append("> \(ByteText.storage(UInt64(min)))") }
+            if let max = parsed.maxBytes { parts.append("< \(ByteText.storage(UInt64(max)))") }
+            title = parts.isEmpty ? "Filtered files" : parts.joined(separator: " · ")
+        } else {
+            title = trimmed.count < FileSearch.enough ? "Opened before – type three letters or a filter like “pdfs today”" : "Files"
+        }
+        return [LauncherSection(title: title, items: services.files.paths.map { FilesSource.item($0, services) })]
     }
     func empty(for query: String) -> LauncherEmpty {
-        if query.isEmpty { return LauncherEmpty(symbol: "doc.text.magnifyingglass", title: "Find a file", detail: "Type its name. Files you opened before appear at once, all others in your home folder from the third letter.") }
-        if query.count < FileSearch.enough { return LauncherEmpty(symbol: "doc.text.magnifyingglass", title: "Go on typing", detail: "None of the files you opened before has this in its name. With three letters Dyno asks Spotlight for all files in your home folder.") }
-        return LauncherEmpty(symbol: "doc.questionmark", title: isLoading ? "Searching" : "No file found", detail: isLoading ? "Asking Spotlight." : "Spotlight knows no file named like “\(query)” in your home folder.")
+        let trimmed = query.trimmingCharacters(in: .whitespaces)
+        let parsed = SmartFileQuery.parse(trimmed)
+        if trimmed.isEmpty { return LauncherEmpty(symbol: "doc.text.magnifyingglass", title: "Find a file", detail: "Type a name or a plain-English filter like “pdfs last week over 5mb”, “screenshots today”, or “images under 2mb”.") }
+        if !parsed.hasFilters && trimmed.count < FileSearch.enough { return LauncherEmpty(symbol: "doc.text.magnifyingglass", title: "Go on typing", detail: "None of the files you opened before has this in its name. With three letters Dyno asks Spotlight for all files in your home folder.") }
+        return LauncherEmpty(symbol: "doc.questionmark", title: isLoading ? "Searching" : "No file found", detail: isLoading ? "Asking Spotlight." : "Spotlight found no matching files for “\(trimmed)” in your home folder.")
     }
     static func item(_ path: String, _ services: LauncherServices) -> LauncherItem {
         let url = URL(fileURLWithPath: path)
@@ -34,14 +49,38 @@ import SwiftUI
             facts.append(("Where", (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath))
             return LauncherDetail(content: .file(url), facts: facts)
         }) {
-            [
+            var actions: [LauncherAction] = [
                 LauncherAction("Open", "arrow.up.forward.app") { guard NSWorkspace.shared.open(url) else { throw DynoError("macOS could not open this file.") } },
                 LauncherAction("Show in Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) },
                 LauncherAction("Copy file", "doc.on.doc", shortcut: .command(Key.c, .shift)) { NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([url as NSURL]) },
                 LauncherAction("Copy path", "link", shortcut: .command(Key.c, .option)) { services.output.copy(path) },
-                LauncherAction("Put on the island’s shelf", "tray", shortcut: .command(Key.s)) { services.store.importFiles([url]); services.controller.show(notice: "\(url.lastPathComponent) is on the shelf.") },
-                LauncherAction("Move to Trash…", "trash", confirmation: .init(title: "Move “\(url.lastPathComponent)” to the Trash?", detail: "You can put it back from the Trash.", button: "Move to Trash"), after: .reload) { try await Workspace.recycle([url]); services.files.forget(path) }
+                LauncherAction("Put on the island’s shelf", "tray", shortcut: .command(Key.s)) { services.store.importFiles([url]); services.controller.show(notice: "\(url.lastPathComponent) is on the shelf.") }
             ]
+            if LocalFileTools.isImage(url) {
+                actions.append(LauncherAction("Compress image onto shelf", "arrow.down.right.and.arrow.up.left") {
+                    services.store.runShelfTool({ _ in "Compressed \(url.lastPathComponent) onto the shelf." }) { dir in
+                        let out = dir.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-compressed.jpg")
+                        return [try LocalFileTools.compressImage(at: url, destination: out)]
+                    }
+                    services.controller.show(notice: "Compressing \(url.lastPathComponent) onto the shelf…")
+                })
+                actions.append(LauncherAction("Copy text from image (OCR)", "text.viewfinder") {
+                    let text = try await Task.detached(priority: .userInitiated) { try LocalFileTools.recognizeText(at: url) }.value
+                    guard !text.isEmpty else { throw DynoError("No text found in \(url.lastPathComponent).") }
+                    services.output.copy(text)
+                    services.controller.show(notice: "Copied \(text.count) characters of text.")
+                })
+            } else if LocalFileTools.isPDF(url) {
+                actions.append(LauncherAction("Compress PDF onto shelf", "doc.zipper") {
+                    services.store.runShelfTool({ _ in "Compressed \(url.lastPathComponent) onto the shelf." }) { dir in
+                        let out = dir.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-compressed.pdf")
+                        return [try LocalFileTools.compressPDF(at: url, destination: out)]
+                    }
+                    services.controller.show(notice: "Compressing \(url.lastPathComponent) onto the shelf…")
+                })
+            }
+            actions.append(LauncherAction("Move to Trash…", "trash", confirmation: .init(title: "Move “\(url.lastPathComponent)” to the Trash?", detail: "You can put it back from the Trash.", button: "Move to Trash"), after: .reload) { try await Workspace.recycle([url]); services.files.forget(path) })
+            return actions
         }
     }
 }
@@ -387,7 +426,7 @@ extension Color {
         let store = services.store
         func matches(_ text: String) -> Bool { query.isEmpty || text.localizedCaseInsensitiveContains(query.trimmingCharacters(in: .whitespaces)) }
         let tasks = store.state.checklist.filter { matches($0.title) }.map { task in
-            LauncherItem(id: "task:\(task.id.uuidString)", icon: .symbol(task.done ? "checkmark.circle.fill" : "circle"), title: task.title, kind: task.done ? "Done" : "") { [services] in
+            LauncherItem(id: "task:\(task.id.uuidString)", icon: .symbol(task.done ? "checkmark.circle.fill" : "circle"), title: task.title, subtitle: task.dueAt.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "", kind: task.done ? "Done" : "") { [services] in
                 [
                     LauncherAction(task.done ? "Mark as open" : "Mark as done", "checkmark.circle", after: .reload) { if let index = store.state.checklist.firstIndex(where: { $0.id == task.id }) { store.state.checklist[index].done.toggle(); store.changed() } },
                     LauncherAction("Copy", "doc.on.doc") { services.output.copy(task.title) },

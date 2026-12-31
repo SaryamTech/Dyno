@@ -30,19 +30,15 @@ Configure the profile using `xcrun notarytool store-credentials Dyno-Notary --ap
 
 ## 3. Publisher review and licensing
 
-Review the three legal documents and record who approved them. The terms include a free-software EULA; the Privacy Notice is based on implemented data flows, and third-party notices include the BSD license and weather attribution. These drafts need publisher/jurisdiction-appropriate legal review; they are not a guarantee that every legal duty is satisfied.
+Review the three legal documents and record who approved them. The terms include a free-software EULA; the Privacy Notice is based on implemented data flows, and third-party notices include the BSD license and ECB reference-rate attribution. These documents need publisher/jurisdiction-appropriate legal review; they are not a guarantee that every legal duty is satisfied.
 
-In packaging/release.json, approve legalReviewApproved only after review, weatherUseApproved only after verifying MET Norway attribution, service compliance and the actual distribution's aggregate traffic, and releaseQAApproved only after the hardware/install checklist. The migration itself does not set any release approval.
+In packaging/release.json, approve legalReviewApproved only after review and releaseQAApproved only after the hardware/install checklist. The migration itself does not set any release approval.
 
-Weather uses MET Norway's Locationforecast compact API: https://api.met.no/weatherapi/locationforecast/2.0/compact. Its data is licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), permitting commercial use with attribution; see https://api.met.no/doc/License and the service terms/privacy information at https://api.met.no/doc/TermsOfService. Confirm the packaged app visibly credits MET Norway, links the license and discloses Dyno's unit conversions, grouped forecast samples/daily sampled ranges and own condition illustrations. No Yr icons are used. Apple MapKit provides search and CLGeocoder resolves a missing place time zone; there is no Saryam weather server or embedded weather API key.
-
-MET Norway's limit is 20 requests per second per application across all installations. Assess expected aggregate traffic and agree with MET Norway before exceeding it. Expanded-only automatic refresh, manual/add/select fetches, four-decimal coordinate truncation, an identifying User-Agent, persistent `Expires` caching, `Last-Modified`/`If-Modified-Since` revalidation and `Retry-After` backoff reduce requests; they do not enforce a fleet-wide limit. Confirm the Privacy Notice covers direct coordinate/IP/request-metadata exposure, provider logs in Oslo and the app's `~/Library/Application Support/Dyno/WeatherHTTP/` cache. Run `./scripts/weather-smoke.sh` on a development build of the same commit; the release app no longer contains that switch. Check weather and the outstanding QA items by hand on the actual candidate before approval.
-
-Public first launch requires terms agreement/privacy acknowledgment. Only the version/time are stored locally. Changing the legal version requires re-acceptance. Development builds remain plainly labeled previews and do not manufacture acceptance of drafts.
+Public first launch requires terms agreement/privacy acknowledgment. Only the version/time are stored locally. Changing the legal version requires re-acceptance. Development builds remain plainly labeled previews and do not manufacture acceptance.
 
 ## 4. Production pipeline
 
-First build a signed/notarized QA candidate using `bash scripts/release.sh --candidate --preflight`, then `bash scripts/release.sh --candidate`. Candidate mode allows hardware QA to remain pending but still requires the actual certificate/Team ID, notarization profile, approved legal text and weather licensing. It produces explicitly named RC artifacts under dist/candidates/ and is not a public release. Test that candidate before approving releaseQAApproved.
+First build a signed/notarized QA candidate using `bash scripts/release.sh --candidate --preflight`, then `bash scripts/release.sh --candidate`. Candidate mode allows hardware QA to remain pending but still requires the actual certificate/Team ID, notarization profile, and approved legal text. It produces explicitly named RC artifacts under dist/candidates/ and is not a public release. Test that candidate before approving releaseQAApproved.
 
 For the final build, run `bash scripts/release.sh --preflight`. It must not report missing identities, Team ID, credentials profile, or approvals. Then run `bash scripts/release.sh` with the two environment variables above and a fresh build number.
 
@@ -58,17 +54,18 @@ Artifacts live in dist/releases/VERSION-BUILD/. Existing version/build output is
 |---|---|---|
 | `Contents/MacOS/Dyno` | `com.Saryam.Dyno` | the three below |
 | `Contents/Helpers/DynoShortcutGuard` | `com.Saryam.Dyno.DynoShortcutGuard` | none |
+| `Contents/Helpers/DynoMCP` | `com.Saryam.Dyno.DynoMCP` | none |
 | `Contents/Frameworks/MediaRemoteAdapter.framework` | `com.Saryam.Dyno.MediaRemoteAdapter` | none |
 
-`mediaremote-adapter.pl` and `extension-runtime.js` are resources, covered by the app's seal. The development build has one more helper, `DynoMediaHost`.
+`mediaremote-adapter.pl` is a resource covered by the app's seal.
 
 | Entitlement | Needed for |
 |---|---|
-| `com.apple.security.automation.apple-events` | YouTube in Safari or Chrome, and launcher commands that ask Finder or System Events |
+| `com.apple.security.automation.apple-events` | Launcher system commands that ask Finder or System Events |
 | `com.apple.security.device.audio-input` | Dictation |
-| `com.apple.security.personal-information.calendars` | Calendar events. Without it macOS denies the request of an app with the hardened runtime and shows no question. Version 1.0.0 did not have it |
+| `com.apple.security.personal-information.calendars` | Calendar events and Reminders. Without it macOS denies the request of an app with the hardened runtime and shows no question |
 
-Extensions run in JavaScriptCore without a just-in-time compiler, so no entitlement for that is needed. The app-level cases pass with the hardened runtime and exactly these entitlements. No provisioning profile is needed: none of the three is a restricted entitlement.
+The app-level cases pass with the hardened runtime and exactly these entitlements. No provisioning profile is needed: none of the three is a restricted entitlement.
 
 Development builds use the hardened runtime too, so that a missing entitlement is noticed early.
 

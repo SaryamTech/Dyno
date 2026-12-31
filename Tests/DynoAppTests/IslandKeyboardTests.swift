@@ -76,7 +76,7 @@ import DynoCore
         island.start()
         // On a control that goes away with its page, on the last tab, and nowhere.
         for (steps, backwards) in [(3, false), (1, true), (0, false)] {
-            island.show(.timers)
+            island.show(.focus)
             island.panel.makeFirstResponder(nil)
             try await settle()
             for _ in 0..<steps { try await tab(island, backwards: backwards) }
@@ -103,8 +103,8 @@ import DynoCore
             try await tab(island)
             if let place = focusCue(in: island.panel.contentView), place.size == DynoSwitchStyle.size { rows[place.minY, default: []].insert(place.minX) }
         }
-        XCTAssertTrue(rows.count > 10, "The walk went through the page")
-        XCTAssertEqual(rows.values.filter { $0.count == 2 }.count, 4, "Only the eight switches for the tabs stand in two columns")
+        XCTAssertTrue(rows.count > 8, "The walk went through the page")
+        XCTAssertEqual(rows.values.filter { $0.count == 2 }.count, 2, "Only the four switches for the tabs stand in two columns")
     }
 
     // MARK: Events

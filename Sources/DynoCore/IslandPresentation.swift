@@ -6,7 +6,7 @@ public enum IslandAppearance: String, Codable, CaseIterable, Sendable {
 }
 
 public enum IslandLayout: CaseIterable, Sendable {
-    case glance, media, focus, timers, weather, clipboard, shelf, notes, settings, controls, onboarding
+    case glance, focus, shelf, notes, settings, controls, onboarding
 
     public var expandedSize: CGSize {
         CGSize(width: 560, height: 500)

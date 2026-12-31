@@ -1,21 +1,14 @@
 import DynoCore
 import SwiftUI
 
-struct TimersView: View {
+struct TimersPanelView: View {
     @Environment(\.dynoAccent) private var accent
     @EnvironmentObject private var store: DynoStore
     @State private var name = ""
     @State private var minutes: Double = 5
-    @State private var stopwatchMode = false
     @FocusState private var minutesFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            DynoSegments(title: "Timer mode", choices: [("Timers", false), ("Stopwatch", true)], selection: $stopwatchMode)
-            if stopwatchMode { stopwatch } else { timers }
-        }
-    }
-    private var timers: some View {
         VStack(spacing: 12) {
             DynoCard("New timer") {
                 HStack {
@@ -62,7 +55,12 @@ struct TimersView: View {
             }
         }
     }
-    private var stopwatch: some View {
+}
+
+struct StopwatchPanelView: View {
+    @EnvironmentObject private var store: DynoStore
+
+    var body: some View {
         DynoCard {
             VStack(spacing: 22) {
                 Text(clockText(store.state.stopwatch.elapsed(at: store.now)))

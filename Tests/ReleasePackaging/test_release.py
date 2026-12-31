@@ -22,11 +22,11 @@ class ReleasePackagingTests(unittest.TestCase):
         self.config = json.loads((ROOT / "packaging/release.json").read_text())
 
     def ready_config(self):
-        return dict(self.config, teamID="TEST123456", legalReviewApproved=True, weatherUseApproved=True, releaseQAApproved=True)
+        return dict(self.config, teamID="TEST123456", legalReviewApproved=True, releaseQAApproved=True)
 
     def test_missing_approvals_block_public_release(self):
-        config = dict(self.config, teamID="", legalReviewApproved=False, weatherUseApproved=False, releaseQAApproved=False)
-        self.assertEqual(len(RELEASE.issues(config)), 4)
+        config = dict(self.config, teamID="", legalReviewApproved=False, releaseQAApproved=False)
+        self.assertEqual(len(RELEASE.issues(config)), 3)
 
     def test_reviewed_metadata_can_pass_configuration_checks(self):
         self.assertEqual(RELEASE.issues(self.ready_config()), [])
@@ -35,9 +35,6 @@ class ReleasePackagingTests(unittest.TestCase):
         config = dict(self.ready_config(), releaseQAApproved=False)
         self.assertEqual(RELEASE.issues(config, require_qa=False), [])
         self.assertEqual(len(RELEASE.issues(config)), 1)
-        config["weatherUseApproved"] = False
-        self.assertTrue(RELEASE.issues(config, require_qa=False))
-        config["weatherUseApproved"] = True
         config["legalReviewApproved"] = False
         self.assertTrue(RELEASE.issues(config, require_qa=False))
 
@@ -121,14 +118,15 @@ class ReleasePackagingTests(unittest.TestCase):
         self.assertEqual([name for name in placed if not name.startswith(".")], ["Dyno.app", "Applications"])
 
     def test_release_check_finds_what_must_not_ship(self):
+        self.assertIn("Contents/Helpers/DynoMCP", CHECK.EXECUTABLES)
         with tempfile.TemporaryDirectory() as directory:
             app = pathlib.Path(directory) / "Dyno.app"
-            for name in list(CHECK.EXECUTABLES)[:2] + ["Contents/Helpers/DynoMediaHost"]:
+            for name in list(CHECK.EXECUTABLES)[:3] + ["Contents/Helpers/DynoMediaHost"]:
                 (app / name).parent.mkdir(parents=True, exist_ok=True)
                 (app / name).write_bytes(b"\xcf\xfa\xed\xfe" + b"DYNO_DATA_DIR /Users/someone/Dyno --weather-smoke")
             found = "\n".join(CHECK.problems(app, "TEST123456"))
             for expected in ("Unexpected executable: Contents/Helpers/DynoMediaHost", "Missing executable: Contents/Frameworks", "Contents/MacOS/Dyno: no hardened runtime",
-                             "DynoShortcutGuard: not signed by team TEST123456", "no secure timestamp", "contains DYNO_DATA_DIR", "contains /Users/someone/", "contains --weather-smoke"):
+                             "DynoShortcutGuard: not signed by team TEST123456", "DynoMCP: not signed by team TEST123456", "no secure timestamp", "contains DYNO_DATA_DIR", "contains /Users/someone/", "contains --weather-smoke"):
                 self.assertIn(expected, found)
 
     def test_every_entitlement_has_its_reason_in_the_plist(self):

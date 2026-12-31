@@ -1,83 +1,79 @@
 # Guide
 
-How Dyno behaves in detail. For a short look, start with the [README](../README.md). [FEATURES.md](FEATURES.md) says what works, what is limited and what has not been tested yet.
+How Dyno behaves in detail. For a short overview, start with the [README](../README.md). [FEATURES.md](FEATURES.md) lists what works, what is limited, and what is automated-tested.
 
 - [Launcher](#launcher)
 - [Island](#island)
-- [Timer semantics](#timer-semantics)
+- [Local MCP Server](#local-mcp-server)
+- [Timer & eye-break semantics](#timer--eye-break-semantics)
 - [Permissions and integrations](#permissions-and-integrations)
 - [Data and privacy](#data-and-privacy)
 
 ## Launcher
 
-**Command–Space** opens the launcher. Change it in the launcher settings. macOS does not tell an app when another app already uses a shortcut, so pick another one if it does not respond.
+**Command–Space** opens the launcher. Change it in Launcher settings. macOS does not tell an app when another app already uses a shortcut, so pick another one if it does not respond.
 
-That is Spotlight's shortcut too. Spotlight does not answer to it while Dyno runs, and gets it back when Dyno quits. One switch, on the last page of the welcome and in the launcher settings, leaves it to Spotlight; the launcher then opens with **Option–Shift–Space**. On a Mac where macOS does not let Dyno quiet Spotlight, Dyno uses Option–Shift–Space by itself. Only the shortcut is affected: Spotlight's index, menu bar icon and settings stay as they are. If you switched the shortcut off yourself, Dyno leaves it off.
+That is Spotlight's shortcut too. Spotlight does not answer to it while Dyno runs, and gets it back when Dyno quits. One switch, on the last page of the welcome and in Launcher settings, leaves it to Spotlight; the launcher then opens with **Option–Shift–Space**.
 
 | Key | What it does |
 |---|---|
-| Type | Search apps, commands, snippets, quicklinks, scripts and extensions; or enter a calculation such as `18% of 2400`, `5 km in miles`, `120 usd in inr`, `timer 10 tea` |
+| Type | Search apps, commands, snippets, quicklinks, scripts, and screenshot OCR text; enter calculations (`18% of 2400`, `5 km in miles`, `120 usd in inr`, `timer 10 tea`); or run instant developer micro-tools (`uuid`, `pass 24`, `b64 <text>`, `url <text>`, `sha256 <text>`, `json {...}`, `qr <url>`, `count <text>`, `epoch`) |
+| Plain-English file filters | In the **Files** tab, type filters like `pdfs from last week over 5mb`, `screenshots today`, `images under 2mb`, or `videos yesterday` |
 | ↑ ↓, Control–N/P | Move the selection; one click runs a row |
-| Return, Command–Return | First and second action. A question before something is deleted needs Command–Return |
-| Command–K | All actions of the selected row, with their shortcuts |
+| Return, Command–Return | First and second action. Destructive confirmations require Command–Return |
+| Command–K | All actions of the selected row, with their shortcuts (including inline PDF/image tools on files) |
 | Command–1 … 9 | Run a row directly; hold Command to see the numbers |
-| Tab, Shift–Tab | Move between All, Apps, Files, Clipboard, Snippets, Emoji, Windows and Ask |
+| Tab, Shift–Tab | Move between All, Files, Clipboard, Snippets, Emoji (plus Ask when an AI provider is configured) |
 | Escape | Close the drawer, clear the text, go back, then close |
 | Command–comma | Launcher settings |
 | Command–Q, Command–W | Close the launcher; on an open app, Command–Q quits that app |
 
-If you look at another window, the launcher keeps its page for 90 seconds. A form you have changed stays until you save or discard it, or until Dyno quits.
-
-Command–K on a command also sets its alias, its own shortcut, whether it is a favourite, and whether it is offered for any text you type.
+If you switch to another window, the launcher keeps its page for 90 seconds. An edited form stays until you save or discard it, or until Dyno quits.
 
 ## Island
 
-Click the island or menu-bar capsule to open it. Hover widens and thickens the compact island without opening it. **Control–Option–Space** toggles it; **Control–Option–D** always reveals it, including over fullscreen apps without activating Dyno or switching to Desktop. The shortcuts target the front application's display, falling back to the pointer display. **Escape** and clicks in other apps collapse it. Right-click the menu-bar capsule for navigation and Quit. Trackpad swipe events over the island cycle sections, subject to macOS gesture configuration. Each tab's entire cell is clickable, including its padding.
+Click the island or menu-bar icon to open it. Hover widens and thickens the compact island without opening it. **Control–Option–Space** toggles it; **Control–Option–D** always reveals it, including over fullscreen apps without activating Dyno or switching Spaces. **Escape** and clicks genuinely outside the island collapse it (clicks anywhere inside the island or its bottom tab bar stay open).
 
-On notched MacBooks, the island reserves the physical notch and anchors to its top edge. On iMacs, external displays, or when Floating is enabled, it appears below the top edge. Select a display in Settings; hot-plugging falls back to an available screen. “Follow pointer display” follows the pointer when changing applications, not continuously while moving the mouse.
+Every expanded tab uses the same 560 × 500-point frame, clamped to the available display, so switching sections never resizes the island. The island has **five tabs**:
 
-Every expanded tab uses the same 560 × 500-point frame, clamped to the available display, so switching sections never resizes the island. The first page is a dashboard: playback, the next meeting, CPU and memory with a one-minute history, storage, network, battery, the next timer or focus session, and weather. It samples the system only while it is visible. The sliders button opens the full controls, reminders, devices and shortcuts; the first tab leads back to the dashboard. Icon tabs run along the bottom (hover for labels); each full cell remains clickable. Two-finger horizontal swipes inside the expanded island cycle visible tabs once per gesture; vertical scrolling, playback scrubbing and momentum do not repeatedly change tabs. The island has no outer stroke or window shadow. Idle height is at least 44 points; hover adds 24 points of width and 6 points of height. Compact icons and clock labels scale and recenter from the actual header bounds throughout growth and retreat, rather than snapping to the hover flag. Left/right icons have mirrored centers and notch-safe spacing. No arrow is shown while idle. Existing System/Light/Dark choices and fullscreen shortcuts are unchanged.
+1. **Home (Overview)**: Interactive Now Playing controls with seek scrubber, next meetings with 1-click Join, live CPU/memory/storage/network/battery meters (sampled only while visible), nearest running timer/focus tile, and smart eye-break tile. The sliders button opens Controls (volume, mic mute, Now Playing detection toggle, connected Bluetooth devices, and quick URL/app/Shortcut launchers).
+2. **Focus**: Unified workspace with four sub-views — **Focus** (Pomodoro + synthesized Rain, Brown noise, Pink noise, and Metronome soundscapes), **Breaks** (Smart 20-20-20 Eye & Posture Breaks), **Timers** (concurrent named countdowns), and **Stopwatch** (with laps).
+3. **Shelf**: Drop zone onto the closed or open notch. Independent local copies with drag-out, native **Quick Look** preview, Share, Reveal, and 1-click offline **PDF & image tools** (Merge PDFs, Images → PDF, Compress PDF, Export PDF pages as PNGs, Extract first page, Compress/Convert/Resize images, Strip EXIF/GPS metadata, Vision OCR).
+4. **Notes**: Local scratchpad, **natural-language tasks** (`Call Mom tomorrow 5pm`, `Submit report in 2 hours`, `Pay rent friday 10am`), and **two-way Apple Reminders** (view, add, and complete).
+5. **Settings**: Appearance, Liquid Glass frosting, accent colour, Local MCP Server, updates, display/visibility, focus rituals, and legal/privacy controls.
 
-The shape and its content move with one curve of about a third of a second, on hover, opening and closing. Reduce Motion removes the movement.
+## Local MCP Server
 
-With keyboard navigation on, Tab goes through the page, then the tab bar, then the header. The focused control shows an outline in the accent colour and scrolls into view. Tab also leaves the notes; Option–Tab types a tab.
+Dyno includes a built-in native Model Context Protocol (MCP) server (`Dyno.app/Contents/Helpers/DynoMCP`) that lets local AI tools (**Claude Code**, **Codex**, **Antigravity**, **Cursor**, etc.) invoke 14 local Dyno tools over an owner-only Unix domain socket (`~/Library/Application Support/Dyno/mcp.sock`, permissions `0600`). No TCP or network port is opened.
 
-The palette keeps neutral surfaces with a coordinated accent colour for navigation, graphs, charts and the main button of a page. Battery, storage and memory stay neutral and turn orange or red, with a symbol, only when something is wrong. In **Settings → Look & feel → Accent colour**, choose one of seven presets or **Custom** for the macOS colour picker. Changes apply immediately and save automatically; **Reset to red** appears for any other colour and restores the default. The saved choice is preserved exactly, with its displayed shade adjusted for readable contrast in Light and Dark and black/white labels on filled buttons.
+- Turn on **Settings → Local MCP Server** (off by default).
+- Clipboard history access (`dyno_clipboard`) requires turning on a separate opt-in switch (`Allow MCP tools to read clipboard history`).
+- Copy ready-to-paste setup commands for Claude Code, Codex, or JSON `mcpServers` config directly from Settings or **Launcher Settings → Local MCP**.
 
-In idle mode, the right-hand media button offers Pause while playing and Play while paused; it controls playback without expanding the island. Background media updates do not disable or dim controls, show loading spinners, or block playback clicks. In-flight pre-command snapshots are discarded rather than restoring an old playback state.
+## Timer & eye-break semantics
 
-## Timer semantics
+Timers use persisted wall-clock deadlines. Sleep and quitting do not pause them. macOS delivers already-scheduled notifications when allowed; **Dyno does not wake a sleeping Mac** or run while quit.
 
-Timers use persisted wall-clock deadlines. Sleep and quitting do not pause them. macOS delivers already-scheduled notifications when allowed; **Dyno does not wake a sleeping Mac** or run while quit. There are up to 60 simultaneously scheduled completion notifications (nearest deadlines first).
+A focus deadline missed during sleep or quitting completes once when the app resumes. Skips do not count as completed work.
 
-A focus deadline missed during sleep or quitting completes once when the app resumes. The next phase then starts at resume time if automatic transition is enabled. Dyno does not fabricate sessions that could have elapsed unattended. Skips do not count as completed work. Restart applies changed durations immediately; otherwise changes apply next phase. Stopwatch laps are cumulative elapsed times.
-
-Calendar logging represents a session's completed focus duration ending at its deadline; it is not a detailed pause-by-pause activity timeline.
+Smart 20-20-20 eye breaks count continuous screen time, display a 10-second preview in the closed notch before each break, and automatically pause when your Mac's audio input is active (call detection via CoreAudio without recording audio or requesting microphone permission), when an app is fullscreen, or when you step away (idle time resets the work interval).
 
 ## Permissions and integrations
 
-System media detection starts automatically and can be paused in Media. Everything else is optional, and Dyno asks for a permission only when you first use the feature that needs it.
+System Now Playing detection starts automatically and can be paused in Controls. Everything else is optional, and Dyno asks for a permission only when you first use the feature that needs it.
 
-- **Accessibility** (one permission): pasting into other apps, snippet keywords, arranging and switching windows, searching menus and reading the selected text. Without it, Dyno copies instead of pasting where it can, and says what is missing elsewhere.
-- **Microphone and Speech Recognition:** dictation only. Recognition runs on this Mac; if your language has no on-device model, dictation stops with a message instead of using a server.
-- **Screen Recording:** only for “Copy text from the screen”.
-- **Automation (Finder, System Events):** only for commands such as Empty Trash, Restart and switching light or dark mode.
-- **Folders:** macOS may ask when you preview a file or choose a folder for screenshots, scripts, sync or extensions.
-- **Notifications:** enable in Dyno Settings. If denied, use macOS notification settings. In-app completion messages still work.
-- **Safari/Chrome YouTube:** open a video in your selected browser, then click Connect. macOS may request Automation access. In Safari's Develop menu / Chrome's View → Developer menu, manually enable **Allow JavaScript from Apple Events** if required. Dyno never silently changes browser security settings. This grants automation broader capability than just YouTube; enable only if comfortable with that trade-off. Errors are shown in the Media tab. The first matching tab is controlled; these adapters require no extension or private media framework.
-- **System Now Playing (default):** automatically follows the source selected by macOS. Start playback in Zen, Safari, Chrome, Music or another compatible player; no manual browser setup in Dyno. Only players that publish system media metadata are visible. Dyno listens for changes instead of asking again and again. Media → Pause detection stops listening; Resume detection starts it again. Next/seek/rewind support depends on the player; live streams do not show a fake seek timeline. The current source is rechecked before sending a command.
-- **Calendar / Reminders:** connect explicitly from Overview. Full access is requested via EventKit. Optional calendar logging must be separately enabled in Settings; it writes a new event for future completed work sessions to your writable default calendar. It does not export old history. Disabling it stops future logging but does not delete existing events.
-- **Bluetooth:** device enumeration is opt-in. Only connected paired device names are displayed; AirPods battery and switching are not claimed.
-- **Audio:** output volume / input mute depend on device-level CoreAudio support. Unsupported devices are labeled, not simulated. Input mute is a device control, not an application-specific microphone permission/revocation.
-- **Weather:** place searches use Apple MapKit; CLGeocoder reverse geocoding resolves the selected place's time zone when it is missing. Forecasts come directly from [MET Norway Locationforecast compact](https://api.met.no/weatherapi/locationforecast/2.0/compact), with queried coordinates truncated toward zero to four decimal places. No Saryam weather server, account, API key or GPS permission is needed. Automatic refresh checks only the selected place while the island is expanded, when its saved forecast is over 15 minutes old; manual refresh and adding/selecting a place also request a forecast, subject to HTTP caching and provider backoff. Times use the selected place's time zone. Day/night symbols use MET Norway's symbol suffix where available, with a coordinate/time-based solar estimate otherwise. Unavailable feels-like temperature and precipitation probability are omitted; available precipitation amounts show their forecast period. Five-day temperature ranges are calculated from available forecast samples, which may cover only part of a day.
-- **Fullscreen:** suppression is a window-geometry heuristic and can treat borderless maximized windows as fullscreen. It does not request screen recording or read window titles. Opening Dyno explicitly temporarily overrides suppression.
-- **Login:** install in `/Applications` before enabling launch at login. Unsigned/ad-hoc builds and local approval policy can affect registration.
+- **Accessibility**: pasting into other apps, snippet keywords, arranging and switching windows, searching menus and reading selected text.
+- **Microphone and Speech Recognition**: dictation only. Recognition runs on-device on this Mac.
+- **Screen Recording**: only for “Copy text from the screen”.
+- **Automation (Finder, System Events)**: only for commands such as Empty Trash, Restart and switching light/dark mode.
+- **Folders**: macOS may ask when you preview/transform a file or choose a folder for screenshots, scripts, or sync.
+- **Notifications**: enable in Dyno Settings for timer and focus completion alerts.
+- **Calendar / Reminders**: connect explicitly from Controls or Notes. Calendar logging is separately opt-in in Settings.
+- **Bluetooth**: opt-in listing of connected paired device names.
 
 ### System media implementation and limits
 
-The bundled [MediaRemote Adapter](../Vendor/MediaRemoteAdapter/PROVENANCE.md), pinned and built from source under its BSD license, uses Apple's **private MediaRemote framework through the system Perl executable**. It is not an Apple-supported API; future macOS changes may break it, and App Store eligibility is not claimed. It does not record audio, request Accessibility/Screen Recording permission, modify browser settings or install an extension. Metadata is read locally without artwork, kept in memory and never sent to a server or saved to the state file. If a player does not appear in macOS Now Playing, Dyno cannot invent its title or control it through this source.
-
-Safari/Chrome Apple Events adapters remain available as manual YouTube fallbacks: pause system detection, select the browser and Connect. The previous Zen extension is no longer used by the app; old bridge heartbeats are cleared on launch. If previously installed, remove the temporary add-on in Zen. You may also delete `~/Library/Application Support/Mozilla/NativeMessagingHosts/com.dynoapp.media.json` and `~/Library/Application Support/Dyno/ZenExtension/` to remove the old registration/files.
+The bundled [MediaRemote Adapter](../Vendor/MediaRemoteAdapter/PROVENANCE.md), pinned and built from source under its BSD license, uses Apple's private MediaRemote framework through the system Perl executable. It is not an Apple-supported API; future macOS updates may break it. Metadata is read locally without artwork, kept in memory, and never sent to a server or saved to disk.
 
 ## Data and privacy
 
@@ -86,26 +82,10 @@ No telemetry, analytics or account service. State lives at:
 ```text
 ~/Library/Application Support/Dyno/state.json
 ~/Library/Application Support/Dyno/Shelf/
-~/Library/Application Support/Dyno/WeatherHTTP/
-~/Library/Application Support/Dyno/Launcher/      snippets, quicklinks, layouts, usage, exchange rates, recognised text
-~/Library/Application Support/Dyno/Clipboard/     clipboard history and copied images
-~/Library/Application Support/Dyno/Extensions/    what extensions store
+~/Library/Application Support/Dyno/mcp.sock        only while Local MCP Server is enabled (mode 0600)
+~/Library/Application Support/Dyno/Launcher/       snippets, quicklinks, layouts, usage, exchange rates, recognised text
+~/Library/Application Support/Dyno/Clipboard/      clipboard history and copied images
 ~/Library/Application Support/com.Saryam.Dyno.shortcuts/   which Spotlight shortcuts are off because of Dyno
 ```
 
-Launcher and privacy:
-
-- **Clipboard history is off until you turn it on.** It stays on this Mac, in its own folder that only your user account can read, and is not encrypted. Items that apps mark as concealed or transient are skipped, and so are copies from password managers and from any app you add. The default limits are 200 items, 30 days, 5 MB per item and 500 MB in total; the settings show the space used. You can pause it and clear it at any time.
-- **Snippet keywords** need Dyno to see typed keys. It keeps only as many characters as your longest keyword, in memory, and never stores or sends them.
-- **AI** sends your question, the conversation so far and the text a command includes to the service you set up, and to nobody else. The key is kept in the Keychain. Conversations are not saved. With Anthropic, a request that the chosen model declines may be answered by another of its models, because Dyno turns on Anthropic's fallback.
-- **Currency:** Dyno downloads the European Central Bank's daily reference rates when you first convert a currency. What you type is not part of the request.
-- **Sync** writes snippets, quicklinks, layouts, AI commands and command settings to the folder you choose, unencrypted. API keys, clipboard history and usage data are never synced or exported.
-- **Extensions and scripts** are other people's programs. A script can do anything you can. A trusted extension cannot read your files or start programs, but it can use the network and read the clipboard.
-
-`state.json` is atomically saved and includes timer deadlines, focus history, notes, checklist, preferences, launchers and weather caches. File imports create independent local copies; removing a shelf item removes only that copy. Place queries go to Apple, and selected coordinates can also go to Apple for time-zone lookup. Direct MET Norway requests expose truncated queried coordinates, your IP address and ordinary request metadata; MET Norway stores its service logs in Oslo. The app's own persistent `WeatherHTTP` cache stores forecast responses and HTTP metadata, honors `Expires`, revalidates with `Last-Modified`/`If-Modified-Since`, and persists `Retry-After` backoff for HTTP 429/503 responses. Removing a saved place does not delete its HTTP cache files; quit Dyno and clear local app data to remove them. See the [Privacy Notice](../legal/PRIVACY.md). Browser media metadata stays local. Calendar logging may sync through the user's existing calendar provider if enabled.
-
-Exchange rates: source ECB, the [euro foreign exchange reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html). They are published for information only. Rates between two currencies other than the euro are calculated by Dyno.
-
-Weather data is credited to MET Norway under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which permits commercial use with attribution. See MET Norway's [license](https://api.met.no/doc/License) and [service terms/privacy information](https://api.met.no/doc/TermsOfService). Dyno converts units, groups forecast samples into daily ranges and draws its own condition illustrations; it does not use Yr icons. The API limit is 20 requests per second per application across all installations, not per Mac. Saryam must agree with MET Norway before exceeding that aggregate limit; local caching alone does not enforce a fleet-wide limit.
-
-Unreadable state is preserved and automatic writes are disabled rather than overwriting your data. Open the data folder from Settings, back up and rename the unreadable `state.json`, then restart to reset. File import failures and save errors are shown in the island footer.
+See the [Privacy Notice](../legal/PRIVACY.md) for full details. Unreadable `state.json` files are preserved untouched rather than overwritten.

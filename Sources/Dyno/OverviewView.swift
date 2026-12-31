@@ -7,6 +7,7 @@ struct ControlsView: View {
     @EnvironmentObject private var store: DynoStore
     @EnvironmentObject private var system: SystemService
     @EnvironmentObject private var calendar: CalendarService
+    @EnvironmentObject private var media: MediaService
     @State private var shortcutName = ""
     @State private var launcherTitle = ""
     @State private var launcherURL = ""
@@ -37,17 +38,20 @@ struct ControlsView: View {
                     if !system.hasMicrophoneControl { Text("Input mute is unavailable on this audio device.").font(.system(size: 11)).foregroundStyle(DynoPalette.secondary) }
                     if let error = system.error { Text(error).font(.system(size: 12)).foregroundStyle(DynoPalette.ink) }
                 }
-                DynoCard("A moment for you", fills: true) {
+                DynoCard("Focus & Media", fills: true) {
                     Text(store.state.focus.phase.title).foregroundStyle(DynoPalette.secondary)
                     Text(clockText(store.state.focus.clock.remaining(at: store.now))).font(.system(size: 32, weight: .light, design: .rounded)).monospacedDigit()
                     HStack {
                         Button(store.state.focus.clock.isRunning ? "Pause focus" : "Start focus") { store.focusAction("toggle") }.buttonStyle(DynoPrimaryButtonStyle())
                         Button("Open") { store.tab = .focus }.buttonStyle(DynoButtonStyle())
                     }
-                    if let location = store.selectedLocation, let cache = store.currentWeather {
-                        Button { store.tab = .weather } label: {
-                            Label("\(location.name) · \(store.temperature(cache.forecast.current.temperature_2m))", systemImage: cache.forecast.condition.symbol(isDay: cache.forecast.current.is_day == 1))
-                        }.buttonStyle(DynoPlainButtonStyle()).padding(.top, 4)
+                    Divider().overlay(DynoPalette.hairline).allowsHitTesting(false)
+                    HStack {
+                        Text("Now Playing").font(.system(size: 12)).foregroundStyle(DynoPalette.secondary)
+                        Spacer()
+                        Button(media.connected ? "Pause" : "Resume") {
+                            if media.connected { media.disconnect() } else { Task { await media.connect() } }
+                        }.buttonStyle(DynoButtonStyle())
                     }
                 }
             }.fixedSize(horizontal: false, vertical: true)
@@ -93,21 +97,6 @@ struct ControlsView: View {
                     Label("Your next meeting, at a glance.", systemImage: "calendar").foregroundStyle(DynoPalette.secondary)
                     Spacer()
                     Button("Connect Calendar") { Task { await calendar.requestEvents() } }.buttonStyle(DynoButtonStyle())
-                }
-            }
-            Divider().overlay(DynoPalette.hairline).allowsHitTesting(false)
-            if calendar.remindersAllowed {
-                if calendar.reminders.isEmpty { Text("No reminders due in the next 24 hours.").foregroundStyle(DynoPalette.secondary) }
-                ForEach(calendar.reminders) { reminder in
-                    Button { calendar.completeReminder(reminder) } label: {
-                        Label(reminder.title, systemImage: "circle").frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(DynoPlainButtonStyle())
-                }
-            } else {
-                HStack {
-                    Label("Bring your reminders here.", systemImage: "checklist").foregroundStyle(DynoPalette.secondary)
-                    Spacer()
-                    Button("Connect Reminders") { Task { await calendar.requestReminders() } }.buttonStyle(DynoButtonStyle())
                 }
             }
             if let error = calendar.error { Text(error).foregroundStyle(DynoPalette.ink).font(.system(size: 12)) }

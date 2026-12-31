@@ -9,7 +9,7 @@ FLAVOR="${DYNO_BUILD_FLAVOR:-development}"
 if [ "$FLAVOR" != "development" ] && [ "$FLAVOR" != "release" ]; then echo "Unknown build flavor" >&2; exit 1; fi
 DEFINES=()
 if [ "$FLAVOR" = "release" ]; then
-  DEFINES=(-D DYNO_RELEASE) # Leaves out the switches for tests: another data folder, other resources, the weather check.
+  DEFINES=(-D DYNO_RELEASE) # Leaves out the switches for tests: another data folder, other resources.
   python3 scripts/prepare-release.py --check --candidate
   if [[ "${DYNO_SIGN_IDENTITY:--}" != "Developer ID Application:"* ]]; then echo "A release requires a Developer ID Application signing identity." >&2; exit 1; fi
 fi
@@ -18,6 +18,7 @@ if pgrep -f "^$APP/Contents/MacOS/Dyno$" > /dev/null; then
   exit 1
 fi
 mkdir -p "$BUILD" "$APP/Contents/MacOS" "$APP/Contents/Resources/SystemMedia" "$APP/Contents/Helpers" "$APP/Contents/Frameworks"
+rm -f "$APP/Contents/Helpers/DynoMediaHost" "$APP/Contents/Resources/extension-runtime.js"
 if [ "$FLAVOR" = "release" ]; then
   python3 scripts/prepare-release.py --app "$APP" --release --candidate
 else
@@ -32,24 +33,23 @@ xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SD
 
 echo "Building the helper that gives Spotlight its shortcut back…"
 xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SDK" \
-  -O -I "$BUILD" -L "$BUILD" -lDynoCore Sources/DynoShortcutGuard/main.swift -o "$APP/Contents/Helpers/DynoShortcutGuard"
+  -O ${DEFINES[@]+"${DEFINES[@]}"} -I "$BUILD" -L "$BUILD" -lDynoCore Sources/DynoShortcutGuard/main.swift -o "$APP/Contents/Helpers/DynoShortcutGuard"
+
+echo "Building the local MCP stdio helper (DynoMCP)…"
+xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SDK" \
+  -O ${DEFINES[@]+"${DEFINES[@]}"} -I "$BUILD" -L "$BUILD" -lDynoCore Sources/DynoMCP/main.swift -o "$APP/Contents/Helpers/DynoMCP"
 
 echo "Building native Dyno app…"
 xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SDK" \
   -O ${DEFINES[@]+"${DEFINES[@]}"} -parse-as-library -module-name Dyno -I "$BUILD" -L "$BUILD" -lDynoCore \
   $(swift_sources Sources/Dyno) -o "$APP/Contents/MacOS/Dyno"
 
-if [ "$FLAVOR" = "development" ]; then
-  echo "Building legacy browser helper for development…"
-  xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SDK" \
-    -O -I "$BUILD" -L "$BUILD" -lDynoCore Sources/DynoMediaHost/main.swift -o "$APP/Contents/Helpers/DynoMediaHost"
-fi
 echo "Building system Now Playing adapter…"
 bash scripts/build-system-media.sh "$APP/Contents/Frameworks/MediaRemoteAdapter.framework"
 cp Vendor/MediaRemoteAdapter/bin/mediaremote-adapter.pl "$APP/Contents/Resources/SystemMedia/"
 cp Vendor/MediaRemoteAdapter/{LICENSE,PROVENANCE.md} "$APP/Contents/Resources/SystemMedia/"
 
-cp Sources/Dyno/Resources/{PrivacyInfo.xcprivacy,extension-runtime.js} "$APP/Contents/Resources/"
+cp Sources/Dyno/Resources/PrivacyInfo.xcprivacy "$APP/Contents/Resources/"
 echo "Generating app icon…"
 xcrun swiftc -j "$JOBS" -swift-version 5 -target arm64-apple-macos14.0 -sdk "$SDK" -I "$BUILD" -L "$BUILD" -lDynoCore scripts/GenerateIcon.swift -o "$BUILD/GenerateIcon"
 "$BUILD/GenerateIcon" "$BUILD/Dyno.iconset" "$PWD/assets/branding"

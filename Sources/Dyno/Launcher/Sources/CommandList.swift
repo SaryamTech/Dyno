@@ -18,7 +18,7 @@ import SwiftUI
             page(services, "clipboard", "Clipboard history", "doc.on.clipboard", ["paste", "copied"]) { model.open(.clipboard, keepingQuery: false) },
             page(services, "files", "Search files", "doc.text.magnifyingglass", ["find", "documents"]) { model.open(.files, keepingQuery: false) },
             page(services, "emoji", "Emoji and symbols", "face.smiling", ["character", "special"]) { model.open(.emoji, keepingQuery: false) },
-            page(services, "windows", "Switch windows", "macwindow.on.rectangle", ["open windows"]) { model.open(.windows, keepingQuery: false) },
+            page(services, "windows", "Switch windows", "macwindow.on.rectangle", ["open windows"]) { model.push("Windows", WindowsSource(services: services)) },
             page(services, "menu", "Search menu items", "filemenu.and.selection", ["menu bar", "command"], subtitle: "Of the app in front") { model.push("Menu items", MenuSource(services: services)) },
             page(services, "calendar", "Upcoming events", "calendar", ["calendar", "meetings", "schedule", "join"]) { model.push("Calendar", CalendarSource(services: services)) },
             page(services, "notes", "Search notes and tasks", "note.text", ["checklist", "scratchpad", "to-do"]) { model.push("Notes", NotesSource(services: services)) },
@@ -31,6 +31,7 @@ import SwiftUI
             page(services, "aicommand", "New AI command", "sparkles", ["create", "prompt"]) { services.chat.edit(nil, services) },
             page(services, "layout", "Save window layout", "rectangle.3.group", ["windows", "arrange"]) { services.saveLayout() },
             page(services, "settings", "Launcher settings", "gearshape", ["preferences", "options", "shortcut"]) { services.openSettings() },
+            page(services, "mcp", "Local MCP server", "cpu", ["claude", "codex", "antigravity", "ai", "tools", "agent"]) { services.openSettings(.mcp) },
             page(services, "export", "Export launcher data", "square.and.arrow.up", ["backup", "snippets"]) { services.exportLibrary() },
             page(services, "import", "Import launcher data", "square.and.arrow.down", ["restore", "snippets"]) { services.importLibrary() },
             page(services, "sync", "Sync now", "arrow.triangle.2.circlepath", ["folder", "macs"]) {
@@ -48,6 +49,9 @@ import SwiftUI
         return tabs + [
             run("focus", "Start or pause focus", "circle.dotted.circle", ["pomodoro", "session"]) { store.focusAction("toggle") },
             run("focus.skip", "Skip to the next focus phase", "forward.end", ["pomodoro", "break"]) { store.focusAction("skip") },
+            run("eyebreak", "Take an eye break now", "eye", ["20-20-20", "rest", "posture", "lookaway"]) { store.startEyeBreakNow() },
+            run("open.breaks", "Smart eye breaks on the island", "eye", ["island", "20-20-20", "posture"]) { store.focusSubtab = .breaks; services.openIsland(.focus) },
+            run("open.timers", "Timers on the island", "timer", ["island", "countdown", "stopwatch"]) { store.focusSubtab = .timers; services.openIsland(.focus) },
             run("play", "Play or pause", "playpause", ["music", "media"]) { await store.media.command("toggle"); if let error = store.media.error { throw DynoError(error) } },
             run("next", "Next track", "forward", ["music", "media", "skip"]) { await store.media.command("next"); if let error = store.media.error { throw DynoError(error) } },
             services.command("island:timer", "Start a timer", .symbol("timer"), kind: "Island", keywords: ["countdown", "alarm"]) {

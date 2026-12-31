@@ -20,10 +20,15 @@ import Foundation
         XCTAssertEqual(state.stopwatch.laps, [3, 9])
         XCTAssertEqual(state.shelf.count, 1)
         XCTAssertEqual(state.launchers.first?.title ?? "", "Example")
-        XCTAssertEqual(state.selectedLocationID, -12)
         XCTAssertEqual(state.preferences.islandWidth, 240)
         XCTAssertTrue(state.preferences.hiddenTabs.contains(.shelf))
         XCTAssertTrue(state.preferences.onboardingComplete)
+    }
+    func testLegacyMetronomeAndRemovedTabsMigrateSafely() throws {
+        let json = Data(#"{"hiddenTabs":["weather","media","shelf","timers","clipboard"],"metronome":true,"fahrenheit":true}"#.utf8)
+        let prefs = try JSONDecoder().decode(Preferences.self, from: json)
+        XCTAssertEqual(prefs.hiddenTabs, [.shelf])
+        XCTAssertEqual(prefs.focusSound, .metronome)
     }
     func testAnyMissingFieldFallsBackWithoutLosingTheRest() throws {
         let complete = try fixture()

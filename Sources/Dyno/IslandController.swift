@@ -238,7 +238,7 @@ final class IslandPanel: CuedPanel {
             physicalNotchWidth: notchWidth, safeTop: selected.safeAreaInsets.top,
             floating: store.state.preferences.floating, compactWidth: CGFloat(store.state.preferences.islandWidth),
             expanded: store.expanded, hovering: store.hovering,
-            hasClock: store.nextTimer != nil || store.state.focus.clock.isRunning,
+            hasClock: store.nextTimer != nil || store.state.focus.clock.isRunning || store.eyeBreak.isWarning,
             layout: store.islandLayout
         )
         if store.metrics != metrics || !animated { move(to: metrics, animated: animated && !reduceMotion && panel.isVisible) }
@@ -299,10 +299,14 @@ final class IslandPanel: CuedPanel {
         }
     }
     private var mayHide: Bool { store.state.preferences.hideInFullscreen && !store.expanded && Date() > forcedVisibleUntil }
+    private var needsFullscreenCheck: Bool {
+        mayHide || (store.state.preferences.eyeBreak.enabled && store.state.preferences.eyeBreak.smartPauseInFullscreen)
+    }
     private func updateFullscreenVisibility() {
         fullscreenLook?.cancel()
-        guard let screen, mayHide else {
-            if !panel.isVisible { panel.orderFrontRegardless() }
+        if !mayHide, !panel.isVisible { panel.orderFrontRegardless() }
+        guard let screen, needsFullscreenCheck else {
+            store.inFullscreenApp = false
             return
         }
         let display = CGDisplayBounds(screen.displayID), own = ProcessInfo.processInfo.processIdentifier
@@ -311,7 +315,9 @@ final class IslandPanel: CuedPanel {
             let covered = await Task.detached(priority: .utility) {
                 Self.windows().contains { $0.pid != own && abs($0.frame.minX - display.minX) < 2 && abs($0.frame.minY - display.minY) < 2 && $0.frame.width >= display.width - 2 && $0.frame.height >= display.height - 2 }
             }.value
-            guard let self, mayHide else { return }
+            guard let self else { return }
+            self.store.inFullscreenApp = covered
+            guard self.mayHide else { return }
             if covered { panel.orderOut(nil) } else if !panel.isVisible { panel.orderFrontRegardless() }
         }
     }

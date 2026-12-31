@@ -136,7 +136,7 @@ import Foundation
 
     @MainActor private static func legacyPreferencesDefaultToRed() throws {
         let preferences = try JSONDecoder().decode(Preferences.self, from: Data("{\"appearance\":\"light\",\"fahrenheit\":true}".utf8))
-        try expect(preferences.accentColor == .hotRed && preferences.appearance == .light && preferences.fahrenheit, "Legacy preferences did not migrate safely.")
+        try expect(preferences.accentColor == .hotRed && preferences.appearance == .light, "Legacy preferences did not migrate safely.")
         print("PASS legacy settings keep their values and default the new accent to red")
     }
 

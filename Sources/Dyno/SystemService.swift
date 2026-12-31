@@ -93,6 +93,18 @@ import DynoCore
         let devices: [String]? = includeBluetooth ? (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter { $0.isConnected() }.map { $0.name ?? "Bluetooth device" } : nil
         return SystemSnapshot(battery: level, charging: connected, volume: volume, outputName: name, microphoneMuted: mutedRaw.map { $0 != 0 }, devices: devices)
     }
+    /// Reports whether any app is currently using the Mac's microphone (e.g. a call or recording). Requires no microphone permission.
+    nonisolated static func isMicrophoneInUse() -> Bool {
+        guard let inDevice = defaultDevice(input: true) else { return false }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(inDevice, &address, 0, nil, &size, &running) == noErr && running != 0
+    }
     /// Publishes only what is new, because every assignment redraws the views that watch.
     private func update<Value: Equatable>(_ path: ReferenceWritableKeyPath<SystemService, Value>, _ value: Value) {
         if self[keyPath: path] != value { self[keyPath: path] = value }
@@ -247,6 +259,28 @@ private struct UncheckedSendable<T>: @unchecked Sendable { let value: T }
         reminder.isCompleted = true
         do { try store.save(reminder, commit: true); refresh() }
         catch { self.error = error.localizedDescription }
+    }
+    func addReminder(title: String, dueAt: Date? = nil) {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+              let list = store.defaultCalendarForNewReminders() else {
+            self.error = "Reminders access or a default Reminders list is unavailable."
+            return
+        }
+        let reminder = EKReminder(eventStore: store)
+        reminder.title = trimmed
+        reminder.calendar = list
+        if let dueAt {
+            reminder.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: dueAt)
+        }
+        do {
+            try store.save(reminder, commit: true)
+            self.error = nil
+            refresh()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
     func logFocusSession(_ session: FocusSession) throws {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess,

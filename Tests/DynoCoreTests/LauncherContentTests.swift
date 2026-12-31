@@ -101,23 +101,6 @@ import XCTest
     }
 }
 
-@objcMembers final class ExtensionManifestTests: DynoTestCase {
-    func testReadsCommandsAndSettings() throws {
-        let manifest = try ExtensionManifest(data: Data(#"{"name":"todo","title":"To-do","author":"me","preferences":[{"name":"limit","type":"dropdown","title":"Limit","default":"5","data":[{"title":"Five","value":"5"}]},{"name":"on","type":"checkbox","label":"On","default":true}],"commands":[{"name":"index","title":"List","mode":"view","arguments":[{"name":"q","type":"text","placeholder":"Query","required":true}]},{"name":"add","title":"Add","mode":"no-view"},{"name":"bar","title":"Bar","mode":"menu-bar"}]}"#.utf8))
-        XCTAssertEqual(manifest.commands.map(\.name), ["index", "add"])
-        XCTAssertEqual(manifest.commands.map(\.showsPage), [true, false])
-        XCTAssertEqual(manifest.commands[0].arguments, [.init(name: "q", placeholder: "Query", required: true, secret: false)])
-        XCTAssertEqual(manifest.settings.map(\.fallback), ["5", "true"])
-        XCTAssertEqual(manifest.settings[0].choices, [.init(title: "Five", value: "5")])
-        XCTAssertEqual(manifest.skipped.count, 1)
-    }
-    func testRefusesUnsafeNames() {
-        XCTAssertNil(try? ExtensionManifest(data: Data(#"{"name":"../x","commands":[{"name":"a"}]}"#.utf8)))
-        XCTAssertNil(try? ExtensionManifest(data: Data(#"{"name":"x","commands":[{"name":"../a"}]}"#.utf8)))
-        XCTAssertNil(try? ExtensionManifest(data: Data("[]".utf8)))
-    }
-}
-
 @objcMembers final class SymbolCatalogTests: DynoTestCase {
     func testFindsEmojiByNameAndOwnWords() {
         func top(_ text: String) -> [String] {
@@ -139,12 +122,11 @@ import XCTest
 
 @objcMembers final class LauncherPreferencesTests: DynoTestCase {
     func testMissingAndDamagedFieldsUseDefaults() throws {
-        let read = try JSONDecoder().decode(LauncherPreferences.self, from: Data(#"{"clipboardEnabled":"yes","windowGap":900,"chat":{"service":"carrier pigeon"}}"#.utf8))
+        let read = try JSONDecoder().decode(LauncherPreferences.self, from: Data(#"{"clipboardEnabled":"yes","windowGap":900,"chat":{"service":"carrier pigeon"},"extensionsEnabled":true,"hideClipboardTab":true}"#.utf8))
         XCTAssertEqual(read.shortcut, LauncherPreferences.defaultShortcut)
         XCTAssertFalse(read.clipboardEnabled)
         XCTAssertEqual(read.windowGap, 40)
         XCTAssertNil(read.chat.service)
-        XCTAssertFalse(read.extensionsEnabled)
     }
     private func read(_ json: String) throws -> LauncherPreferences { try JSONDecoder().decode(LauncherPreferences.self, from: Data(json.utf8)) }
     func testCommandSpaceIsTheDefault() throws {
@@ -169,27 +151,8 @@ import XCTest
     func testSurvivesSavingAndLoading() throws {
         var preferences = LauncherPreferences()
         preferences.shortcutEnabled = false
-        preferences.extensions = [ExtensionGrant(folder: "/x", digest: "d")]
+        preferences.windowGap = 12
+        preferences.screenshotsFolder = "/tmp/screens"
         XCTAssertEqual(try JSONDecoder().decode(LauncherPreferences.self, from: JSONEncoder().encode(preferences)), preferences)
-    }
-}
-
-@objcMembers final class WeatherTextTests: DynoTestCase {
-    /// macOS puts narrow spaces between figures and units.
-    private func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{202F}", with: " ").replacingOccurrences(of: "\u{A0}", with: " ") }
-    func testUsesTheWordsAndUnitsOfTheRegion() {
-        let us = WeatherText(locale: Locale(identifier: "en_US")), india = WeatherText(locale: Locale(identifier: "en_IN")), germany = WeatherText(locale: Locale(identifier: "de_DE")), sweden = WeatherText(locale: Locale(identifier: "sv_SE"))
-        XCTAssertEqual(plain(us.hour("2026-10-31T13:00")), "1 PM")
-        XCTAssertEqual(plain(us.hour("2026-10-31T00:00")), "12 AM")
-        XCTAssertEqual(germany.hour("2026-10-31T09:00"), "09:00")
-        XCTAssertEqual(us.weekday("2026-11-01"), "Sun")
-        XCTAssertEqual(germany.weekday("2026-11-01"), "So")
-        XCTAssertEqual(plain(us.wind(kilometresPerHour: 12)), "7 mph")
-        XCTAssertEqual(plain(germany.wind(kilometresPerHour: 12)), "12 km/h")
-        XCTAssertEqual(plain(sweden.wind(kilometresPerHour: 36)), "10 m/s")
-        XCTAssertEqual(plain(india.rain(millimetres: 0.8)), "0.8 mm")
-        XCTAssertEqual(plain(germany.rain(millimetres: 0.8)), "0,8 mm")
-        XCTAssertEqual(plain(us.rain(millimetres: 12.7)), "0.5 in")
-        XCTAssertEqual(us.hour("unknown"), "known", "Something else than a time is shown as it is")
     }
 }

@@ -26,9 +26,7 @@ struct PreferencesView: View {
                 GlassSettings()
                 accentSettings
                 preferenceToggle("Reduce motion", \.reduceMotion)
-                preferenceToggle("Animated weather", \.animateWeather)
                 preferenceToggle("Completion sounds", \.sound)
-                preferenceToggle("Fahrenheit temperatures", \.fahrenheit)
                 SettingRow("Compact width") {
                     DynoSlider(title: "Compact width", value: $store.state.preferences.islandWidth, range: 200...360, step: 10, spoken: "\(Int(store.state.preferences.islandWidth)) points")
                         .frame(width: 190).onChange(of: store.state.preferences.islandWidth) { _, _ in store.changed() }
@@ -48,6 +46,26 @@ struct PreferencesView: View {
                         Button("Launcher settings…") { launcher.openSettings() }
                     }.buttonStyle(DynoButtonStyle())
                 }
+            }
+            DynoCard("Local MCP server") {
+                SettingSwitch("Enable Local MCP Server for AI tools", isOn: $store.state.preferences.mcpEnabled)
+                    .onChange(of: store.state.preferences.mcpEnabled) { _, _ in store.changed() }
+                if store.state.preferences.mcpEnabled {
+                    SettingSwitch("Allow MCP tools to read clipboard history", isOn: $store.state.preferences.mcpAllowClipboard)
+                        .onChange(of: store.state.preferences.mcpAllowClipboard) { _, _ in store.changed() }
+                    HStack(spacing: 8) {
+                        Circle().fill(store.mcpRunning ? Color.green : Color.orange).frame(width: 7, height: 7)
+                        Text(store.mcpRunning ? "Listening locally · 14 tools ready" : (store.mcpError ?? "Starting local socket…"))
+                            .font(.system(size: 12)).foregroundStyle(DynoPalette.secondary)
+                    }
+                    HStack(spacing: 8) {
+                        Button("Copy Claude Code") { copyText(MCPSetupGuide.claudeCodeCommand(), label: "Claude Code command") }
+                        Button("Copy Codex") { copyText(MCPSetupGuide.codexCommand(), label: "Codex command") }
+                        Button("Copy JSON") { copyText(MCPSetupGuide.jsonSnippet(), label: "MCP JSON config") }
+                    }.buttonStyle(DynoButtonStyle())
+                }
+                Text("Lets local AI tools (Claude Code, Codex, Antigravity, Cursor) use Dyno’s focus timer, notes, tasks, shelf, Spotlight search, Vision OCR, and PDF/image tools over a private local socket on this Mac. No network ports are opened.")
+                    .font(.system(size: 12)).foregroundStyle(DynoPalette.secondary)
             }
             DynoCard("About & legal") {
                 HStack(spacing: 12) {
@@ -96,10 +114,15 @@ struct PreferencesView: View {
                 }
             }
             DynoCard("Focus rituals") {
-                preferenceToggle("Quiet metronome while focusing", \.metronome)
-                SettingRow("Metronome speed") {
-                    DynoStepper(title: "Metronome speed", value: $store.state.preferences.metronomeBPM, range: 40...120, step: 5, text: "\(store.state.preferences.metronomeBPM) a minute")
-                        .onChange(of: store.state.preferences.metronomeBPM) { _, _ in store.changed() }
+                SettingRow("Focus sound") {
+                    DynoChoice(title: "Focus sound", choices: FocusSound.allCases.map { ($0.title, $0) }, selection: $store.state.preferences.focusSound)
+                        .onChange(of: store.state.preferences.focusSound) { _, _ in store.changed() }
+                }
+                if store.state.preferences.focusSound == .metronome {
+                    SettingRow("Metronome speed") {
+                        DynoStepper(title: "Metronome speed", value: $store.state.preferences.metronomeBPM, range: 40...120, step: 5, text: "\(store.state.preferences.metronomeBPM) a minute")
+                            .onChange(of: store.state.preferences.metronomeBPM) { _, _ in store.changed() }
+                    }
                 }
                 preferenceToggle("Show a dismissible fullscreen break", \.showBreakScreen)
                 preferenceToggle("Confirm interruptions in the Focus tab", \.confirmFocusInterruptions)
@@ -121,7 +144,7 @@ struct PreferencesView: View {
                     Spacer()
                     Button("Enable") { Task { await store.requestNotifications() } }.buttonStyle(DynoButtonStyle())
                 }
-                Text("No analytics. Notes, session history, weather cache and file copies stay in Application Support/Dyno. Place searches go to Apple Maps, chosen coordinates go directly to MET Norway, and currency conversions load a public rate list from the European Central Bank. The daily look for a new version goes to GitHub. AI questions go only to the service you set up. Media metadata, clipboard history and dictation stay on this Mac.")
+                Text("No analytics. Notes, session history, clipboard history, and shelf copies stay in Application Support/Dyno. Currency conversions load a daily public rate list from the European Central Bank. The daily check for a new version goes to GitHub. AI questions go only to the service you set up. Media metadata, OCR, PDF/image tools, and the optional Local MCP Server stay strictly on this Mac.")
                     .font(.system(size: 12)).foregroundStyle(DynoPalette.secondary)
                 HStack {
                     Button("Open data folder") { NSWorkspace.shared.open(store.supportURL) }
@@ -133,7 +156,7 @@ struct PreferencesView: View {
             DynoCard("Build status") {
                 Button(showGaps ? "Hide integration limitations" : "Show integration limitations") { showGaps.toggle() }.buttonStyle(DynoPlainButtonStyle())
                 if showGaps {
-                    Text("System notification mirroring, native HUD replacement, brightness control, AirPods battery and switching, lock-screen widgets, hard app or site blocking and automatic location are not implemented. Launcher extensions run through Dyno’s own compatibility layer, which covers part of a common extension format: file access, shell commands, sign-in with OAuth and menu-bar commands are left out. Browser integration needs Apple Events permission and the browser’s JavaScript setting.")
+                    Text("System notification mirroring, native HUD replacement, brightness control, AirPods battery and switching, lock-screen widgets, and hard app or site blocking are not implemented. Local MCP uses an owner-only Unix socket on this Mac and never opens a network port.")
                         .font(.system(size: 13)).foregroundStyle(DynoPalette.secondary).textSelection(.enabled)
                 }
             }
@@ -145,6 +168,13 @@ struct PreferencesView: View {
             Button("Delete history", role: .destructive) { store.clearFocusHistory() }
         }
     }
+
+    private func copyText(_ text: String, label: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        store.showToast("Copied \(label).")
+    }
+
     private func essential(_ tab: IslandTab) -> some View {
         SettingSwitch(tab.title, isOn: Binding(get: { !store.state.preferences.isHidden(tab) }, set: { enabled in
             store.state.preferences.setHidden(tab, !enabled)

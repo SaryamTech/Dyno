@@ -59,7 +59,17 @@ struct IslandView: View {
         .contentShape(silhouette)
         .overlay {
             if dropTargeted {
-                silhouette.fill(accent.opacity(0.08))
+                silhouette.fill(theme.color.opacity(0.14))
+                    .overlay {
+                        if !store.expanded {
+                            HStack(spacing: 6) {
+                                Image(systemName: "tray.and.arrow.down.fill")
+                                Text("Drop to Shelf")
+                            }
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(theme.color)
+                        }
+                    }
                     .allowsHitTesting(false)
             }
         }
@@ -112,7 +122,7 @@ struct IslandView: View {
                         if store.expanded {
                             Text(store.needsOnboarding ? "Dyno" : store.tab == .overview ? (store.showingControls ? "Controls" : "At a glance") : store.tab.title)
                                 .font(.system(size: 12, weight: .medium)).foregroundStyle(DynoPalette.secondary)
-                        } else {
+                        } else if !dropTargeted {
                             CollapsedHeaderLeading(metrics: metrics, accent: accent)
                         }
                     }.frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -123,7 +133,7 @@ struct IslandView: View {
                                 .frame(width: 30, height: 20)
                                 .overlay { if headerFocused, store.expanded { headerFocusCue } }
                                 .padding(.trailing, -10)
-                        } else {
+                        } else if !dropTargeted {
                             CollapsedHeaderTrailing(metrics: metrics, accent: accent)
                         }
                     }.frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
@@ -136,7 +146,7 @@ struct IslandView: View {
             .buttonStyle(.plain)
             .focused($headerFocused)
             .accessibilityLabel(store.expanded ? "Collapse Dyno" : "Expand Dyno")
-            if !store.expanded {
+            if !store.expanded && !dropTargeted {
                 CollapsedHeaderPlaybackButton(metrics: metrics)
             }
         }
@@ -148,11 +158,7 @@ struct IslandView: View {
     @ViewBuilder private var content: some View {
         switch store.tab {
         case .overview: ControlsView()
-        case .focus: FocusView()
-        case .timers: TimersView()
-        case .weather: WeatherView()
-        case .media: MediaView()
-        case .clipboard: if let launcher { ClipboardView(history: launcher.clipboard, services: launcher) }
+        case .focus: FocusWorkspaceView()
         case .shelf: ShelfView()
         case .notes: NotesView()
         case .settings: PreferencesView()
@@ -230,12 +236,16 @@ private struct CollapsedHeaderLeading: View {
     let metrics: IslandHeaderContentMetrics
     let accent: Color
     var body: some View {
-        if store.nextTimer == nil, !store.state.focus.clock.isRunning, media.track == nil {
+        if store.nextTimer == nil, !store.state.focus.clock.isRunning, !store.eyeBreak.isWarning, media.track == nil {
             DynoLogoView(animated: store.hovering)
                 .frame(width: metrics.symbolSize * 1.15, height: metrics.symbolSize * 1.15)
                 .frame(width: metrics.symbolSize, height: metrics.symbolSize)
         } else {
-            Image(systemName: store.nextTimer != nil ? "timer" : store.state.focus.clock.isRunning ? "circle.dotted" : "music.note")
+            let symbol = store.nextTimer != nil ? "timer"
+                : store.state.focus.clock.isRunning ? "circle.dotted"
+                : store.eyeBreak.isWarning ? "eye"
+                : "music.note"
+            Image(systemName: symbol)
                 .font(.system(size: 13 * metrics.scale, weight: .medium)).foregroundStyle(accent.opacity(0.8))
                 .frame(width: metrics.symbolSize, height: metrics.symbolSize)
         }
@@ -258,6 +268,10 @@ private struct CollapsedHeaderTrailing: View {
             Text(clockText(store.state.focus.clock.remaining(at: store.now)))
                 .font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced)).foregroundStyle(accent)
                 .lineLimit(1).minimumScaleFactor(0.85)
+        } else if store.eyeBreak.isWarning {
+            Text(clockText(store.eyeBreak.remainingSeconds))
+                .font(.system(size: 13 * metrics.scale, weight: .medium, design: .monospaced)).foregroundStyle(accent)
+                .lineLimit(1).minimumScaleFactor(0.85)
         } else if media.track != nil {
             Color.clear.frame(width: metrics.playbackWidth, height: metrics.height).accessibilityHidden(true)
         } else {
@@ -272,7 +286,7 @@ private struct CollapsedHeaderPlaybackButton: View {
     @EnvironmentObject private var media: MediaService
     let metrics: IslandHeaderContentMetrics
     var body: some View {
-        if store.nextTimer == nil, !store.state.focus.clock.isRunning, let track = media.track {
+        if store.nextTimer == nil, !store.state.focus.clock.isRunning, !store.eyeBreak.isWarning, let track = media.track {
             Button { Task { await media.command("toggle") } } label: {
                 Image(systemName: track.playbackActionSymbol)
                     .font(.system(size: 13 * metrics.scale, weight: .semibold))

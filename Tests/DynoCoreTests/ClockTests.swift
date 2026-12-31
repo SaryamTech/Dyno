@@ -160,17 +160,6 @@ import Foundation
         XCTAssertEqual(clockText(.infinity), "00:00")
         XCTAssertFalse(clockText(1e100).isEmpty)
     }
-    func testWeatherCodeMapping() {
-        XCTAssertEqual(WeatherCondition(code: 0), .clear)
-        XCTAssertEqual(WeatherCondition(code: 3), .cloudy)
-        XCTAssertEqual(WeatherCondition(code: 45), .fog)
-        XCTAssertEqual(WeatherCondition(code: 61), .rain)
-        XCTAssertEqual(WeatherCondition(code: 75), .snow)
-        XCTAssertEqual(WeatherCondition(code: 85), .snow)
-        XCTAssertEqual(WeatherCondition(code: 95), .storm)
-        XCTAssertEqual(WeatherCondition(code: 0).symbol(isDay: false), "moon.stars.fill")
-        XCTAssertEqual(WeatherCondition(code: 999), .unknown)
-    }
     func testPausedClockDoesNotComplete() {
         var timer = Countdown(name: "Paused", duration: 60)
         timer.start(at: origin)
@@ -206,17 +195,6 @@ import Foundation
         stopwatch.toggle(at: origin)
         let restored = try JSONDecoder().decode(Stopwatch.self, from: JSONEncoder().encode(stopwatch))
         XCTAssertEqual(restored.elapsed(at: origin.addingTimeInterval(100)), 100)
-    }
-    func testWeatherPayloadDecoding() throws {
-        let payload = """
-        {"current":{"time":"2026-10-30T12:00","temperature_2m":18.5,"apparent_temperature":17.2,"relative_humidity_2m":65,"is_day":1,"weather_code":61,"wind_speed_10m":12},"hourly":{"time":["2026-10-30T12:00"],"temperature_2m":[18.5],"weather_code":[61],"precipitation_probability":[80]},"daily":{"time":["2026-10-30"],"weather_code":[61],"temperature_2m_max":[20],"temperature_2m_min":[12]},"timezone":"Europe/London"}
-        """
-        let forecast = try JSONDecoder().decode(WeatherForecast.self, from: Data(payload.utf8))
-        XCTAssertEqual(forecast.condition, .rain)
-        XCTAssertEqual(forecast.current.temperature_2m, 18.5)
-        XCTAssertEqual(forecast.hourly.precipitation_probability, [80])
-        let roundTrip = try JSONDecoder().decode(WeatherForecast.self, from: JSONEncoder().encode(forecast))
-        XCTAssertEqual(roundTrip.timezone, "Europe/London")
     }
 
     func testNotchedIslandIsCenteredAndAttached() {
@@ -487,52 +465,6 @@ import Foundation
         XCTAssertTrue(metadata.requiresAcceptance(savedVersion: nil))
         XCTAssertTrue(metadata.requiresAcceptance(savedVersion: "old"))
         XCTAssertFalse(metadata.requiresAcceptance(savedVersion: metadata.legalVersion))
-    }
-    private func metFixture() throws -> Data {
-        let times = ["2026-11-19T00:00:00Z", "2026-11-19T01:00:00Z", "2026-11-20T00:00:00Z", "2026-11-21T00:00:00Z", "2026-11-22T00:00:00Z", "2026-11-23T00:00:00Z"]
-        let records: [[String: Any]] = times.enumerated().map { index, timestamp in
-            ["time": timestamp, "data": ["instant": ["details": ["air_temperature": 20 + Double(index), "relative_humidity": 65, "wind_speed": 2.5]], "next_1_hours": ["summary": ["symbol_code": "clearsky_night"], "details": index == 1 ? [:] : ["precipitation_amount": 0.2]], "next_6_hours": ["summary": ["symbol_code": "rain"], "details": ["precipitation_amount": 3.0]]]]
-        }
-        return try JSONSerialization.data(withJSONObject: ["properties": ["meta": ["updated_at": "2026-11-18T23:30:00Z", "units": ["air_temperature": "celsius", "relative_humidity": "%", "wind_speed": "m/s", "precipitation_amount": "mm"]], "timeseries": records]])
-    }
-    func testMETForecastUsesRealUnitsAndDoesNotInventMissingValues() throws {
-        let now = ISO8601DateFormatter().date(from: "2026-11-19T00:30:00Z")!
-        let location = WeatherLocation(id: 1, name: "Test", latitude: 0, longitude: 0)
-        let forecast = try MetNorwayForecast.decode(metFixture(), location: location, timeZoneIdentifier: "UTC", now: now)
-        XCTAssertEqual(forecast.provider, "metNorway")
-        XCTAssertEqual(forecast.current.wind_speed_10m, 9)
-        XCTAssertNil(forecast.current.apparent_temperature)
-        XCTAssertNil(forecast.hourly.precipitation_probability)
-        XCTAssertEqual(forecast.hourly.precipitation_amount?[1], 3)
-        XCTAssertEqual(forecast.hourly.precipitation_period_hours?[1], 6)
-        XCTAssertEqual(forecast.daily.time.count, 5)
-        XCTAssertEqual(forecast.daily.temperature_2m_min[0], 20)
-        XCTAssertEqual(forecast.daily.temperature_2m_max[0], 21)
-        XCTAssertEqual(forecast.attribution?.serviceName, "MET Norway")
-    }
-    func testMETForecastHonorsSelectedTimeZoneAndConditionSymbols() throws {
-        let now = ISO8601DateFormatter().date(from: "2026-11-19T00:30:00Z")!
-        let forecast = try MetNorwayForecast.decode(metFixture(), location: WeatherLocation(id: 1, name: "Test", latitude: 12, longitude: 80), timeZoneIdentifier: "Asia/Kolkata", now: now)
-        XCTAssertEqual(forecast.current.time, "2026-11-19T05:30")
-        XCTAssertEqual(forecast.current.is_day, 0)
-        XCTAssertEqual(MetNorwayForecast.conditionCode("heavysnowandthunder_night"), 95)
-        XCTAssertEqual(MetNorwayForecast.conditionCode("rainshowers_day"), 61)
-        XCTAssertEqual(MetNorwayForecast.conditionCode("sleet"), 73)
-        XCTAssertEqual(MetNorwayForecast.conditionCode("unknown"), -1)
-    }
-    func testWeatherCachePolicyHonorsExpiryAndLongRetryAfter() {
-        let now = ISO8601DateFormatter().date(from: "2026-11-19T12:00:00Z")!
-        XCTAssertEqual(WeatherHTTPPolicy.expiration("Thu, 19 Nov 2026 13:00:00 GMT", now: now), now.addingTimeInterval(3600))
-        XCTAssertEqual(WeatherHTTPPolicy.retryDate("172800", now: now), now.addingTimeInterval(172800))
-        XCTAssertTrue(WeatherHTTPPolicy.expiration(nil, now: now) > now)
-    }
-    func testWeatherIdentifiersAndSolarFallbackAreStable() {
-        XCTAssertEqual(WeatherLocation.stableIdentifier(latitude: 12.7, longitude: 80), WeatherLocation.stableIdentifier(latitude: 12.7, longitude: 80))
-        XCTAssertNil(WeatherLocation.stableIdentifier(latitude: 91, longitude: 80))
-        XCTAssertNil(WeatherLocation.stableIdentifier(latitude: .nan, longitude: 80))
-        let midnight = ISO8601DateFormatter().date(from: "2026-03-20T00:00:00Z")!
-        XCTAssertFalse(MetNorwayForecast.isDaylight(at: midnight, latitude: 0, longitude: 0))
-        XCTAssertTrue(MetNorwayForecast.isDaylight(at: midnight, latitude: 0, longitude: 180))
     }
     func testAccentColorRoundTripsAndClampsComponents() throws {
         let color = AccentColor(red: 0.2, green: 0.7, blue: 0.95)

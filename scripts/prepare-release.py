@@ -26,7 +26,6 @@ def issues(config, require_qa=True):
         failures.append("Build number must be a positive integer")
     for key, message in (
         ("legalReviewApproved", "Saryam must approve the terms/privacy/notices after review"),
-        ("weatherUseApproved", "Verify MET Norway attribution, cache behavior and traffic compliance"),
     ):
         if config.get(key) is not True:
             failures.append(message)
@@ -38,8 +37,6 @@ def issues(config, require_qa=True):
     lines = news.get("lines") or []
     if news.get("version") != config.get("version") or not 1 <= len(lines) <= 3 or any(not line.strip() or len(line) > 40 for line in lines):
         failures.append("Write whatsNew for this version: one to three lines of at most 40 characters, shown after the update")
-    if config.get("weatherProvider") != "metNorway":
-        failures.append("Configure the approved MET Norway weather provider")
     for name in DOCUMENTS:
         path = ROOT / "legal" / name
         if not path.is_file() or f"Document version: {config.get('legalVersion')}" not in path.read_text():

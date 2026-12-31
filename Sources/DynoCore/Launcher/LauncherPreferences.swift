@@ -1,14 +1,5 @@
 import Foundation
 
-/// One extension the user added, and the exact code they agreed to run.
-public struct ExtensionGrant: Codable, Equatable, Identifiable, Sendable {
-    public var folder: String
-    public var digest: String
-    public var settings: [String: String]
-    public var id: String { folder }
-    public init(folder: String, digest: String, settings: [String: String] = [:]) { self.folder = folder; self.digest = digest; self.settings = settings }
-}
-
 /// Launcher settings of this Mac. Every field has a default, and a damaged one falls back to it.
 public struct LauncherPreferences: Codable, Equatable, Sendable {
     /// Spotlight's own keys. Dyno takes them over while it runs, unless the user switches that off.
@@ -25,8 +16,6 @@ public struct LauncherPreferences: Codable, Equatable, Sendable {
     public var clipboardEnabled = false
     public var clipboardPaused = false
     public var clipboardPolicy = ClipboardPolicy()
-    /// Kept apart from the island's older tab list, so that Dyno 1.0 can still read this file.
-    public var hideClipboardTab = false
     public var expandSnippets = false
     public var windowGap = 0
     public var chat = ChatSettings()
@@ -38,8 +27,6 @@ public struct LauncherPreferences: Codable, Equatable, Sendable {
     public var syncFolder: String?
     /// Names this Mac's own file in the sync folder.
     public var syncIdentity = UUID().uuidString
-    public var extensionsEnabled = false
-    public var extensions: [ExtensionGrant] = []
 
     /// The one switch most people need: Command-Space opens the launcher and Spotlight does not answer to it.
     public var replacesSpotlight: Bool {
@@ -63,7 +50,6 @@ public struct LauncherPreferences: Codable, Equatable, Sendable {
         clipboardEnabled = read(.clipboardEnabled, false)
         clipboardPaused = read(.clipboardPaused, false)
         clipboardPolicy = read(.clipboardPolicy, clipboardPolicy)
-        hideClipboardTab = read(.hideClipboardTab, false)
         expandSnippets = read(.expandSnippets, false)
         windowGap = min(40, max(0, read(.windowGap, 0)))
         chat = read(.chat, chat)
@@ -73,7 +59,5 @@ public struct LauncherPreferences: Codable, Equatable, Sendable {
         screenshotsFolder = read(.screenshotsFolder, String?.none)
         syncFolder = read(.syncFolder, String?.none)
         syncIdentity = read(.syncIdentity, syncIdentity)
-        extensionsEnabled = read(.extensionsEnabled, false)
-        extensions = read(.extensions, [])
     }
 }

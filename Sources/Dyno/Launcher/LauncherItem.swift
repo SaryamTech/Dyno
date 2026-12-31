@@ -117,20 +117,21 @@ extension LauncherSource {
 }
 
 enum LauncherTab: String, CaseIterable, Identifiable {
-    case all, apps, files, clipboard, snippets, emoji, windows, ask
+    case all, files, clipboard, snippets, emoji, ask
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var symbol: String {
         switch self {
         case .all: return "square.grid.2x2"
-        case .apps: return "app.badge"
         case .files: return "doc"
         case .clipboard: return "doc.on.clipboard"
         case .snippets: return "text.quote"
         case .emoji: return "face.smiling"
-        case .windows: return "macwindow.on.rectangle"
         case .ask: return "bubble.left.and.text.bubble.right"
         }
+    }
+    static func visible(chatEnabled: Bool) -> [LauncherTab] {
+        chatEnabled ? allCases : allCases.filter { $0 != .ask }
     }
 }
 

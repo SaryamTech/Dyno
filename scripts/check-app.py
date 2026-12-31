@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXECUTABLES = {
     "Contents/MacOS/Dyno": "com.Saryam.Dyno",
     "Contents/Helpers/DynoShortcutGuard": "com.Saryam.Dyno.DynoShortcutGuard",
+    "Contents/Helpers/DynoMCP": "com.Saryam.Dyno.DynoMCP",
     "Contents/Frameworks/MediaRemoteAdapter.framework/Versions/A/MediaRemoteAdapter": "com.Saryam.Dyno.MediaRemoteAdapter",
 }
 # Switches for tests, development identifiers and folders of the Mac it was built on.

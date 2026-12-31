@@ -19,6 +19,7 @@ import SwiftUI
     private var store: DynoStore!
     private var island: IslandController!
     private var launcher: LauncherServices!
+    private var mcpServer: DynoMCPServer!
     private var welcome: WelcomeWindow!
     private var statusItem: NSStatusItem!
     private var observers: [NSObjectProtocol] = []
@@ -26,14 +27,10 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        #if !DYNO_RELEASE
-        if CommandLine.arguments.contains("--weather-smoke") {
-            Task { await WeatherDiagnostics.run() }
-            return
-        }
-        #endif
         store = DynoStore()
         launcher = LauncherServices(store: store, spotlight: SpotlightQuiet())
+        mcpServer = DynoMCPServer(store: store, launcher: launcher)
+        store.syncMCP = { [weak self] in self?.mcpServer?.sync() }
         island = IslandController(store: store, launcher: launcher)
         welcome = WelcomeWindow(store: store, launcher: launcher)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -52,12 +49,20 @@ import SwiftUI
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         observe(.dynoBreakStarted) { [weak self] in
             guard let self else { return }
-            breakScreen.show(store: store)
+            breakScreen.show(store: store, kind: .focus)
         }
-        observe(.dynoSetupFinished) { [weak self] in self?.launcher.start() }
+        observe(.dynoEyeBreakStarted) { [weak self] in
+            guard let self else { return }
+            breakScreen.show(store: store, kind: .eyeBreak)
+        }
+        observe(.dynoSetupFinished) { [weak self] in
+            self?.launcher.start()
+            self?.mcpServer.sync()
+        }
         observe(.dynoShowWelcome) { [weak self] in self?.island.collapse(); self?.welcome.show() }
         registerShortcuts()
         launcher.start()
+        mcpServer.sync()
         island.start()
         if WelcomeView.Occasion.due(store.state.preferences, LegalDocuments.configuration) != nil { welcome.show() }
         if !store.needsOnboarding { Task { [store] in try? await Task.sleep(for: .seconds(1)); await store?.prepare() } }
@@ -110,6 +115,7 @@ import SwiftUI
     }
     func applicationWillTerminate(_ notification: Notification) {
         guard store != nil else { return }
+        mcpServer?.stop()
         store.saveNow()
         store.media.disconnect()
         launcher.stop()

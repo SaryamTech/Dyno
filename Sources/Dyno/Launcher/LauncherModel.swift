@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor final class LauncherModel: ObservableObject {
     @Published var query = "" { didSet { if query != oldValue { queryChanged() } } }
     @Published private(set) var tab = LauncherTab.all
+    @Published var showsAskTab = false
     @Published private(set) var pages: [LauncherPage] = []
     @Published private(set) var sections: [LauncherSection] = []
     @Published var selection: String? { didSet { if selection != oldValue { makeDetail() } } }
@@ -135,6 +136,8 @@ import SwiftUI
         guard pages.contains(where: { $0.form?.isEdited == true }) else { leave(); return }
         confirm(LauncherAction("Discard changes", "trash", confirmation: .init(title: "Discard your changes?", detail: "What you typed into this form has not been saved.", button: "Discard"), after: .stay) { leave() })
     }
+    var visibleTabs: [LauncherTab] { LauncherTab.visible(chatEnabled: showsAskTab) }
+
     func open(_ tab: LauncherTab, keepingQuery: Bool = true) { leaving(pages[...]) { [self] in show(tab, keepingQuery) } }
     private func show(_ tab: LauncherTab, _ keepingQuery: Bool) {
         leaveSource()
@@ -146,7 +149,8 @@ import SwiftUI
         enterSource()
     }
     func cycleTab(_ direction: Int) {
-        let tabs = LauncherTab.allCases
+        let tabs = visibleTabs
+        guard !tabs.isEmpty else { return }
         open(tabs[((tabs.firstIndex(of: tab) ?? 0) + direction + tabs.count) % tabs.count])
     }
     func push(_ title: String, form: FormModel) { push(LauncherPage(title: title, content: .form(form))) }
@@ -256,7 +260,8 @@ import SwiftUI
             || !combination.modifiers.isEmpty && selectedItem?.actions().contains { $0.shortcut == combination } == true
     }
     private func makeDetail() {
-        let new = source?.showsDetail == true ? selectedItem?.detail?() : nil
+        let showsItemDetail = source?.showsDetail == true || selectedItem?.id.hasPrefix("micro:") == true
+        let new = showsItemDetail ? selectedItem?.detail?() : nil
         if new != nil || detail != nil { detail = new }
     }
     /// Records active scroll wheel/trackpad motion so accidental hover jitter does not steal selection mid-scroll.

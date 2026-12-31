@@ -41,7 +41,6 @@ extension EnvironmentValues {
     let scripts: ScriptLibrary
     let chat: ChatService
     let sync: SyncService
-    let extensions: ExtensionLibrary
     private(set) var controller: LauncherController!
     private var catalog: [String: CatalogEntry] = [:]
     private var order: [CatalogEntry] = []
@@ -79,11 +78,11 @@ extension EnvironmentValues {
         scripts = ScriptLibrary()
         chat = ChatService()
         sync = SyncService()
-        extensions = ExtensionLibrary()
         controller = LauncherController(store: store, model: model)
+        model.showsAskTab = store.state.preferences.launcher.chat.service != nil
         model.configure([
-            .all: RootSource(services: self), .apps: RootSource(services: self, appsOnly: true), .files: FilesSource(services: self), .clipboard: ClipboardSource(services: self),
-            .snippets: SnippetsSource(services: self), .emoji: symbols, .windows: WindowsSource(services: self), .ask: AskSource(services: self)
+            .all: RootSource(services: self), .files: FilesSource(services: self), .clipboard: ClipboardSource(services: self),
+            .snippets: SnippetsSource(services: self), .emoji: symbols, .ask: AskSource(services: self)
         ])
         model.openSettings = { [weak self] in self?.openSettings() }
         model.record = { [weak self] item, query in if item.isCommand || item.id.hasPrefix("symbol:") { self?.library.recordUse(item.id, query: query) } }
@@ -93,8 +92,6 @@ extension EnvironmentValues {
         readRunningApps()
         apps.changed = { [weak self] in self?.catalogChanged() }
         scripts.changed = { [weak self] in self?.catalogChanged() }
-        extensions.changed = { [weak self] in self?.catalogChanged() }
-        extensions.services = self
         library.$library.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.libraryChanged() }.store(in: &subscriptions)
         library.edited = { [weak self] in self?.syncSoon() }
     }
@@ -103,10 +100,10 @@ extension EnvironmentValues {
     func apply() {
         let preferences = preferences
         let active = !store.needsOnboarding
+        model.showsAskTab = preferences.chat.service != nil
         clipboard.apply(active ? preferences : LauncherPreferences())
         expander.update(enabled: active && preferences.expandSnippets)
         scripts.load(folder: active ? preferences.scriptsFolder : nil)
-        extensions.load(active && preferences.extensionsEnabled ? preferences.extensions : [])
         registerShortcuts()
         catalogChanged()
     }
@@ -160,7 +157,7 @@ extension EnvironmentValues {
     private func rebuildIfNeeded() {
         guard stale else { return }
         stale = false
-        order = appEntries() + CommandList.entries(self) + userEntries() + scripts.entries(self) + extensions.entries(self)
+        order = appEntries() + CommandList.entries(self) + userEntries() + scripts.entries(self)
         catalog = Dictionary(order.map { ($0.item.id, $0) }) { first, _ in first }
         let lib = library.library
         cachedVisibleAll = order.filter { !lib.settings(for: $0.item.id).hidden }
