@@ -365,6 +365,38 @@ import SwiftUI
         XCTAssertEqual(contentView?.layer?.masksToBounds, true)
         XCTAssertEqual(contentView?.focusRingType, NSFocusRingType.none)
     }
+    @MainActor func testCommandNumberSwitchesTabsBidirectionallyFromAnyPage() {
+        let services = LauncherFixture.services(), model = services.model
+        model.willShow()
+        defer { model.didHide() }
+        XCTAssertEqual(model.tab, .all)
+        XCTAssertTrue(press(model, Key.digits[1], .command))
+        XCTAssertEqual(model.tab, .files)
+        XCTAssertTrue(press(model, Key.digits[0], .command))
+        XCTAssertEqual(model.tab, .all, "Command+1 returns cleanly from Files to All")
+        XCTAssertTrue(press(model, Key.digits[4], .command))
+        XCTAssertEqual(model.tab, .emoji)
+        XCTAssertTrue(press(model, Key.digits[2], .command))
+        XCTAssertEqual(model.tab, .clipboard)
+        XCTAssertTrue(press(model, Key.digits[0], .command))
+        XCTAssertEqual(model.tab, .all)
+        // Works even from a non-list sub-page like Launcher Settings.
+        XCTAssertTrue(press(model, Key.comma, .command))
+        XCTAssertEqual(model.pages.last?.title, "Launcher settings")
+        XCTAssertTrue(press(model, Key.digits[1], .command))
+        XCTAssertTrue(model.pages.isEmpty)
+        XCTAssertEqual(model.tab, .files)
+        XCTAssertTrue(press(model, Key.digits[0], .command))
+        XCTAssertEqual(model.tab, .all)
+        // Holding Command highlights tab numbers; holding Option highlights row numbers.
+        model.modifiersChanged(.command)
+        XCTAssertTrue(model.showsTabNumbers)
+        XCTAssertFalse(model.showsNumbers)
+        model.modifiersChanged(.option)
+        XCTAssertTrue(model.showsNumbers)
+        XCTAssertFalse(model.showsTabNumbers)
+        model.modifiersChanged([])
+    }
 }
 
 private struct EmptyPage: View { var body: some View { Color.clear } }

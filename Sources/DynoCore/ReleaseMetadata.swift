@@ -16,7 +16,7 @@ public struct ReleaseMetadata: Codable, Equatable, Sendable {
     public var supportEmail = "support@saryam.com"
     public var bundleIdentifier = "com.Saryam.Dyno"
     public var teamID = ""
-    public var version = "1.2.0"
+    public var version = "1.2.1"
     public var buildNumber = "1"
     public var legalVersion = "2026-12-31"
     /// The public repository on GitHub, as owner/name. Its releases are what people download.
@@ -24,7 +24,7 @@ public struct ReleaseMetadata: Codable, Equatable, Sendable {
     public var publicRelease = false
     public var legalReviewApproved = false
     public var releaseQAApproved = false
-    public var whatsNew = WhatsNew(version: "1.2.0", lines: ["Smart eye breaks and focus sounds.", "Local PDF & image tools on the shelf.", "Built-in MCP server for local AI."])
+    public var whatsNew = WhatsNew(version: "1.2.1", lines: ["Downloads & Documents in file search.", "⌘1–6 tab switching in Island & Launcher.", "More plain-English file search phrases."])
 
     public init() {}
 

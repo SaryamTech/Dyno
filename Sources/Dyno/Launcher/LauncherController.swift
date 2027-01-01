@@ -134,14 +134,14 @@ final class LauncherPanel: CuedPanel {
         guard !holdOpen else { return }
         hide()
     }
-    /// Keeps the launcher in place while a file dialog has the keyboard.
-    func whileHeldOpen<Result>(_ work: () async -> Result) async -> Result {
+    /// Keeps the launcher in place while a file dialog or system permission prompt has the keyboard.
+    func whileHeldOpen<Result>(activate: Bool = true, _ work: () async -> Result) async -> Result {
         holdOpen = true
         panel.level = .floating
-        NSApp.activate(ignoringOtherApps: true)
+        if activate { NSApp.activate(ignoringOtherApps: true) }
         let result = await work()
         panel.level = .modalPanel
-        panel.makeKeyAndOrderFront(nil)
+        if panel.isVisible { panel.makeKeyAndOrderFront(nil) }
         holdOpen = false
         return result
     }

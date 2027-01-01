@@ -6,12 +6,21 @@ import SwiftUI
     private unowned let services: LauncherServices
     var changed: (() -> Void)?
     init(services: LauncherServices) { self.services = services }
-    var prompt: String { "Search files or filter (e.g. pdfs last week over 5mb)" }
+    var prompt: String { "Search files or filter (e.g. pdfs in downloads last week)" }
     var showsDetail: Bool { true }
     var isLoading: Bool { services.files.isSearching }
     func activate() {
         services.files.changed = { [weak self] in self?.changed?() }
         services.files.prepare()
+        // Request one-time Downloads/Documents/Desktop folder access so macOS Spotlight includes them instead of silently stripping them.
+        if services.files.needsFolderAccessCheck {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.services.controller.whileHeldOpen(activate: false) {
+                    _ = await self.services.files.ensureFolderAccess()
+                }
+            }
+        }
     }
     func deactivate() { services.files.changed = {}; services.files.cancel() }
 
@@ -23,14 +32,39 @@ import SwiftUI
         if parsed.hasFilters {
             var parts: [String] = []
             if let kind = parsed.kind { parts.append(kind.label) }
+            if let folder = parsed.folder { parts.append("in \(folder.label)") }
             if parsed.modifiedSince != nil { parts.append("recent") }
             if let min = parsed.minBytes { parts.append("> \(ByteText.storage(UInt64(min)))") }
             if let max = parsed.maxBytes { parts.append("< \(ByteText.storage(UInt64(max)))") }
             title = parts.isEmpty ? "Filtered files" : parts.joined(separator: " · ")
         } else {
-            title = trimmed.count < FileSearch.enough ? "Opened before – type three letters or a filter like “pdfs today”" : "Files"
+            title = trimmed.count < FileSearch.enough ? "Opened before – type three letters or a filter like “pdfs last week”" : "Files"
         }
-        return [LauncherSection(title: title, items: services.files.paths.map { FilesSource.item($0, services) })]
+        var sections: [LauncherSection] = []
+        if !services.files.blockedFolders.isEmpty {
+            let list = services.files.blockedFolders.joined(separator: ", ")
+            let notice = LauncherItem(
+                id: "files:permissions",
+                icon: .symbol("folder.badge.questionmark"),
+                title: "Include \(list) in file search",
+                subtitle: "macOS hides these folders until allowed in Privacy & Security → Files & Folders",
+                kind: "Permission"
+            ) { [services] in
+                [
+                    LauncherAction("Open Files & Folders settings", "hand.raised") {
+                        try LauncherServices.open("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+                    },
+                    LauncherAction("Check access again", "arrow.clockwise", after: .reload) {
+                        await services.controller.whileHeldOpen {
+                            _ = await services.files.ensureFolderAccess(force: true)
+                        }
+                    }
+                ]
+            }
+            sections.append(LauncherSection(title: "Folder access", items: [notice]))
+        }
+        sections.append(LauncherSection(title: title, items: services.files.paths.map { FilesSource.item($0, services) }))
+        return sections
     }
     func empty(for query: String) -> LauncherEmpty {
         let trimmed = query.trimmingCharacters(in: .whitespaces)

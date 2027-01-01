@@ -19,8 +19,10 @@ import SwiftUI
     /// The action drawer: nil when closed.
     @Published var drawer: Drawer?
     @Published private(set) var confirming: LauncherAction?
-    /// Whether Command is held, which shows the numbers of the first nine rows.
+    /// Whether Option is held, which shows ⌥1–9 on the first nine rows.
     @Published private(set) var showsNumbers = false
+    /// Whether Command is held, which shows ⌘1–6 on the footer tabs.
+    @Published private(set) var showsTabNumbers = false
     /// Goes up with every new set of rows.
     private(set) var revision = 0
     /// Goes up when the list should scroll to the selection.
@@ -256,7 +258,7 @@ import SwiftUI
     }
     private func needsRow(_ combination: KeyCombination) -> Bool {
         [Key.returnKey, Key.enter, Key.up, Key.down, Key.pageUp, Key.pageDown].contains(combination.key) || combination == .command(Key.k)
-            || combination.modifiers == .command && Key.digits.contains(combination.key)
+            || combination.modifiers == .option && Key.digits.contains(combination.key)
             || !combination.modifiers.isEmpty && selectedItem?.actions().contains { $0.shortcut == combination } == true
     }
     private func makeDetail() {
@@ -364,8 +366,11 @@ import SwiftUI
     // MARK: Keyboard
 
     func modifiersChanged(_ flags: NSEvent.ModifierFlags) {
-        let held = flags.intersection([.command, .shift, .option, .control]) == .command && source?.columns == 1 && drawer == nil && confirming == nil
-        if held != showsNumbers { showsNumbers = held }
+        let mods = flags.intersection([.command, .shift, .option, .control])
+        let rowHeld = mods == .option && source?.columns == 1 && drawer == nil && confirming == nil
+        let tabHeld = mods == .command && drawer == nil && confirming == nil
+        if rowHeld != showsNumbers { showsNumbers = rowHeld }
+        if tabHeld != showsTabNumbers { showsTabNumbers = tabHeld }
     }
     func number(of id: String) -> Int? { showsNumbers ? firstNine[id] : nil }
 
@@ -384,6 +389,15 @@ import SwiftUI
         // Quits the app a row stands for. Otherwise it closes the launcher; Dyno itself quits from the menu bar.
         case .command(Key.q) where !currentActions.contains { $0.shortcut == combination }, .command(Key.w): putAside(); return true
         default: break
+        }
+        // Bidirectional Command+1..6 tab switching works from every tab and sub-page (including Settings and empty tabs).
+        if combination.modifiers == .command, let index = Key.digits.firstIndex(of: combination.key) {
+            let tabs = visibleTabs
+            if tabs.indices.contains(index) {
+                drawer = nil
+                open(tabs[index])
+                return true
+            }
         }
         if drawer != nil { return handleInDrawer(combination, event) }
         if source?.awaitsResults == true, needsRow(combination) { if !event.isARepeat { waitingKeys.append(event) }; return true }
@@ -415,7 +429,7 @@ import SwiftUI
         case (Key.returnKey, .command): if let item = selectedItem { let actions = item.actions(); if actions.count > 1 { perform(actions[1], for: item) } }
         case (Key.delete, []) where query.isEmpty && !pages.isEmpty: back()
         default:
-            if combination.modifiers == .command, let number = Key.digits.firstIndex(of: combination.key) { perform(row: number); return true }
+            if combination.modifiers == .option, let number = Key.digits.firstIndex(of: combination.key) { perform(row: number); return true }
             guard !combination.modifiers.isEmpty, combination.modifiers != .shift, let item = selectedItem, let action = item.actions().first(where: { $0.shortcut == combination }) else { return false }
             perform(action, for: item)
         }

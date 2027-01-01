@@ -12,7 +12,12 @@ final class IslandPanel: CuedPanel {
     /// when another of its windows closes, after a change of space, display or active app. For a panel like this one it takes the keyboard
     /// from the app in front. So the closed island must not be able to have it.
     var mayTakeKeyboard = false
+    var handleKey: (NSEvent) -> Bool = { _ in false }
     override var canBecomeKey: Bool { mayTakeKeyboard }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, handleKey(event) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
     override func resignKey() {
         if firstResponder !== self { _ = makeFirstResponder(nil) }
         super.resignKey()
@@ -59,6 +64,7 @@ final class IslandPanel: CuedPanel {
         view.sizingOptions = []
         view.focusRingType = .none
         panel.contentView = view
+        panel.handleKey = { [weak self] in self?.handleShortcutKey($0) ?? false }
         launcher.openIsland = { [weak self] in self?.show($0) }
         launcher.controller.willShow = { [weak self] in self?.collapse() }
     }
@@ -158,7 +164,34 @@ final class IslandPanel: CuedPanel {
         guard !tabs.isEmpty else { return }
         store.tab = tabs[((tabs.firstIndex(of: store.tab) ?? 0) + direction + tabs.count) % tabs.count]
     }
-    /// Swipes between tabs, and Escape. A click into the open island makes it ready for the keyboard and goes on to what was clicked.
+    /// Handles bidirectional Command+1..5 tab navigation (and Option+1..4 Focus sub-tabs) inside the expanded island.
+    func handleShortcutKey(_ event: NSEvent) -> Bool {
+        guard store.expanded, !store.needsOnboarding, panel.attachedSheet == nil else { return false }
+        let combination = KeyCombination(event)
+        if combination.modifiers == .command, let index = Key.digits.firstIndex(of: combination.key) {
+            let tabs = store.visibleTabs
+            guard tabs.indices.contains(index) else { return false }
+            let target = tabs[index]
+            if target == .overview { store.showingControls = false }
+            store.tab = target
+            if panel.firstResponder !== panel { _ = panel.makeFirstResponder(nil) }
+            return true
+        }
+        // Command+[ and Command+] also cycle island tabs cleanly.
+        if combination.modifiers == .command, combination.key == 33 || combination.key == 30 {
+            navigateTabs(combination.key == 33 ? -1 : 1)
+            return true
+        }
+        // Option+1..4 switches Focus sub-views (Focus, Breaks, Timers, Stopwatch) when on the Focus tab.
+        if store.tab == .focus, combination.modifiers == .option, let index = Key.digits.firstIndex(of: combination.key) {
+            let subtabs = FocusSubtab.allCases
+            guard subtabs.indices.contains(index) else { return false }
+            store.focusSubtab = subtabs[index]
+            return true
+        }
+        return false
+    }
+    /// Swipes between tabs, Command+1..5 shortcuts, and Escape. A click into the open island makes it ready for the keyboard and goes on to what was clicked.
     private func handles(_ event: NSEvent) -> Bool {
         guard event.window === panel, store.expanded else { return false }
         if event.type == .leftMouseDown {
@@ -166,6 +199,7 @@ final class IslandPanel: CuedPanel {
             return false
         }
         if event.type == .keyDown {
+            if handleShortcutKey(event) { return true }
             guard event.keyCode == Key.escape, panel.attachedSheet == nil else { return false }
             collapse()
             return true

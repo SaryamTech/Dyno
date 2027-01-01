@@ -18,12 +18,13 @@ That is Spotlight's shortcut too. Spotlight does not answer to it while Dyno run
 | Key | What it does |
 |---|---|
 | Type | Search apps, commands, snippets, quicklinks, scripts, and screenshot OCR text; enter calculations (`18% of 2400`, `5 km in miles`, `120 usd in inr`, `timer 10 tea`); or run instant developer micro-tools (`uuid`, `pass 24`, `b64 <text>`, `url <text>`, `sha256 <text>`, `json {...}`, `qr <url>`, `count <text>`, `epoch`) |
-| Plain-English file filters | In the **Files** tab, type filters like `pdfs from last week over 5mb`, `screenshots today`, `images under 2mb`, or `videos yesterday` |
+| Plain-English file filters | In the **Files** tab, combine file types (`pdfs`, `images`, `screenshots`, `videos`, `audio`, `docs`, `spreadsheets`, `slides`, `code`, `zips`, `folders`), folders (`in downloads`, `on desktop`, `in documents`), dates (`today`, `yesterday`, `last hour`, `this week`, `last week`, `this month`, `last month`, `this year`, `last year`, `recent`, `last 3 days`, `past 2 weeks`), sizes (`over 5mb`, `under 2mb`, `big`/`large`, `huge`, `small`), and filename words |
 | ↑ ↓, Control–N/P | Move the selection; one click runs a row |
 | Return, Command–Return | First and second action. Destructive confirmations require Command–Return |
 | Command–K | All actions of the selected row, with their shortcuts (including inline PDF/image tools on files) |
-| Command–1 … 9 | Run a row directly; hold Command to see the numbers |
-| Tab, Shift–Tab | Move between All, Files, Clipboard, Snippets, Emoji (plus Ask when an AI provider is configured) |
+| Command–1 … 6 | Jump straight to any Launcher tab (All, Files, Clipboard, Snippets, Emoji, Ask) from any tab or sub-page; hold Command to see tab numbers |
+| Option–1 … 9 | Run one of the first nine rows directly; hold Option to see the row numbers |
+| Tab, Shift–Tab | Cycle between Launcher tabs |
 | Escape | Close the drawer, clear the text, go back, then close |
 | Command–comma | Launcher settings |
 | Command–Q, Command–W | Close the launcher; on an open app, Command–Q quits that app |
@@ -32,7 +33,7 @@ If you switch to another window, the launcher keeps its page for 90 seconds. An 
 
 ## Island
 
-Click the island or menu-bar icon to open it. Hover widens and thickens the compact island without opening it. **Control–Option–Space** toggles it; **Control–Option–D** always reveals it, including over fullscreen apps without activating Dyno or switching Spaces. **Escape** and clicks genuinely outside the island collapse it (clicks anywhere inside the island or its bottom tab bar stay open).
+Click the island or menu-bar icon to open it. Hover widens and thickens the compact island without opening it. **Control–Option–Space** toggles it; **Control–Option–D** always reveals it, including over fullscreen apps without activating Dyno or switching Spaces. **Escape** and clicks genuinely outside the island collapse it (clicks anywhere inside the island or its bottom tab bar stay open). Inside the expanded island, press **Command–1 … 5** (or **Command–[ / ]**) to switch directly between tabs, and **Option–1 … 4** inside Focus to switch between Focus, Breaks, Timers, and Stopwatch.
 
 Every expanded tab uses the same 560 × 500-point frame, clamped to the available display, so switching sections never resizes the island. The island has **five tabs**:
 
@@ -66,7 +67,7 @@ System Now Playing detection starts automatically and can be paused in Controls.
 - **Microphone and Speech Recognition**: dictation only. Recognition runs on-device on this Mac.
 - **Screen Recording**: only for “Copy text from the screen”.
 - **Automation (Finder, System Events)**: only for commands such as Empty Trash, Restart and switching light/dark mode.
-- **Folders**: macOS may ask when you preview/transform a file or choose a folder for screenshots, scripts, or sync.
+- **Folders**: macOS asks once when you open the **Files** tab (so Spotlight includes Downloads, Documents, and Desktop) or when you pick a folder for screenshots, scripts, or sync.
 - **Notifications**: enable in Dyno Settings for timer and focus completion alerts.
 - **Calendar / Reminders**: connect explicitly from Controls or Notes. Calendar logging is separately opt-in in Settings.
 - **Bluetooth**: opt-in listing of connected paired device names.

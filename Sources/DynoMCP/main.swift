@@ -9,7 +9,7 @@ import Foundation
 /// Forwards live app tools to Dyno's owner-only local Unix socket (`mcp.sock`)
 /// and can also execute stateless offline tools when MCP is enabled in Dyno's settings.
 enum DynoMCPMain {
-    private static let serverVersion = "1.2.0"
+    private static let serverVersion = "1.2.1"
 
     static func run() {
         let args = CommandLine.arguments

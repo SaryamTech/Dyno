@@ -13,18 +13,18 @@
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSAppleEventsUsageDescription</key><string>When you connect YouTube, Dyno reads playback information and controls video playback in your chosen browser. Some launcher commands, such as Empty Trash, ask Finder or System Events to do the work.</string>
+<key>NSAppleEventsUsageDescription</key><string>Some launcher commands, such as Empty Trash or toggling dark mode, ask Finder or System Events to do the work.</string>
 <key>NSCalendarsFullAccessUsageDescription</key><string>Show upcoming events and meeting links in Dyno, only after you connect Calendar or search it in the launcher.</string>
-<key>NSRemindersFullAccessUsageDescription</key><string>Show and complete reminders in Dyno, only after you connect Reminders.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Show, add, and complete reminders in Dyno, only after you connect Reminders.</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Show the names of connected paired Bluetooth devices.</string>
 <key>NSMicrophoneUsageDescription</key><string>Turn your speech into text when you start dictation in the launcher. The sound is not stored.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Recognise your speech on this Mac when you start dictation in the launcher. Nothing is sent to a server.</string>
-<key>NSDesktopFolderUsageDescription</key><string>Read files you open or preview in the launcher, and text in your screenshots if you turn that search on.</string>
-<key>NSDocumentsFolderUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose for scripts, sync or extensions.</string>
-<key>NSDownloadsFolderUsageDescription</key><string>Read files you open or preview in the launcher.</string>
-<key>NSRemovableVolumesUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose on external disks for scripts, sync or extensions.</string>
-<key>NSNetworkVolumesUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose on network disks for scripts, sync or extensions.</string>
-<key>NSFileProviderDomainUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose in cloud storage for scripts, sync or extensions.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Include your Desktop folder in Spotlight file search, previews, and screenshot text search.</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Include your Documents folder in Spotlight file search, previews, scripts, and sync.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Include your Downloads folder in Spotlight file search and previews.</string>
+<key>NSRemovableVolumesUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose on external disks.</string>
+<key>NSNetworkVolumesUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose on network disks.</string>
+<key>NSFileProviderDomainUsageDescription</key><string>Read files you open or preview in the launcher, and folders you choose in cloud storage.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Reach an AI model server on your own network, only after you enter its address.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

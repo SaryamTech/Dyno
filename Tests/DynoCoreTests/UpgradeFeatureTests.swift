@@ -135,7 +135,45 @@ import UniformTypeIdentifiers
         XCTAssertTrue(pdfs.nameWords.isEmpty)
         let predicates = pdfs.filterPredicates().joined(separator: " && ")
         XCTAssertTrue(predicates.contains("com.adobe.pdf"))
+        XCTAssertTrue(predicates.contains("kMDItemDateAdded"))
         XCTAssertTrue(predicates.contains("kMDItemFSSize >= 5000000"))
+
+        let inDownloads = SmartFileQuery.parse("find all pdfs in downloads from last week", now: now, calendar: utc)
+        XCTAssertEqual(inDownloads.kind, .pdf)
+        XCTAssertEqual(inDownloads.folder, .downloads)
+        XCTAssertNotNil(inDownloads.modifiedSince)
+        XCTAssertTrue(inDownloads.nameWords.isEmpty)
+
+        let bigVids = SmartFileQuery.parse("big videos on desktop past 3 days", now: now, calendar: utc)
+        XCTAssertEqual(bigVids.kind, .video)
+        XCTAssertEqual(bigVids.folder, .desktop)
+        XCTAssertEqual(bigVids.minBytes, 10_000_000)
+        XCTAssertNotNil(bigVids.modifiedSince)
+
+        let sheets = SmartFileQuery.parse("spreadsheets in documents this month", now: now, calendar: utc)
+        XCTAssertEqual(sheets.kind, .spreadsheet)
+        XCTAssertEqual(sheets.folder, .documents)
+
+        let slides = SmartFileQuery.parse("powerpoint slides", now: now, calendar: utc)
+        XCTAssertEqual(slides.kind, .presentation)
+        XCTAssertTrue(slides.nameWords.isEmpty)
+
+        let pitchSlides = SmartFileQuery.parse("pitch slides", now: now, calendar: utc)
+        XCTAssertEqual(pitchSlides.kind, .presentation)
+        XCTAssertEqual(pitchSlides.nameWords, ["pitch"])
+
+        let wordDocs = SmartFileQuery.parse("word docs from yesterday", now: now, calendar: utc)
+        XCTAssertEqual(wordDocs.kind, .document)
+        XCTAssertTrue(wordDocs.nameWords.isEmpty)
+        XCTAssertNotNil(wordDocs.modifiedSince)
+        XCTAssertNotNil(wordDocs.modifiedBefore)
+        let yesterdayPred = wordDocs.filterPredicates().joined(separator: " && ")
+        XCTAssertTrue(yesterdayPred.contains("kMDItemFSContentChangeDate >=") && yesterdayPred.contains("&& kMDItemFSContentChangeDate <"))
+        XCTAssertTrue(yesterdayPred.contains("kMDItemDateAdded >=") && yesterdayPred.contains("&& kMDItemDateAdded <"))
+
+        let recentHour = SmartFileQuery.parse("pdfs last hour", now: now, calendar: utc)
+        XCTAssertEqual(recentHour.kind, .pdf)
+        XCTAssertEqual(recentHour.modifiedSince, now.addingTimeInterval(-3600))
 
         let screens = SmartFileQuery.parse("screenshots today", now: now, calendar: utc)
         XCTAssertEqual(screens.kind, .screenshot)

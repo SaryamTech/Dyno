@@ -273,15 +273,20 @@ public enum MCPStatelessTools {
             let safe = escaped(word)
             clauses.append(safe.count > 3 ? "kMDItemFSName == \"*\(safe)*\"cd" : "kMDItemFSName == \"\(safe)*\"cdw")
         }
+        if clauses.isEmpty && parsed.folder != nil {
+            clauses.append("kMDItemContentTypeTree == 'public.item'")
+        }
         guard !clauses.isEmpty else {
             return MCPCatalog.toolResult(json: .object(["query": .string(rawQuery), "results": .array([])]))
         }
 
         let condition = clauses.joined(separator: " && ")
+        let homeScope: Any = kMDQueryScopeHome as CFString
+        let scopes: [Any] = parsed.folder.map { [$0.path()] } ?? [homeScope]
         guard let mdQuery = MDQueryCreate(nil, condition as CFString, nil, [kMDItemFSContentChangeDate] as CFArray) else {
             return MCPCatalog.toolResult(text: "Could not build Spotlight query.", isError: true)
         }
-        MDQuerySetSearchScope(mdQuery, [kMDQueryScopeHome] as CFArray, 0)
+        MDQuerySetSearchScope(mdQuery, scopes as CFArray, 0)
         MDQuerySetSortOptionFlagsForAttribute(mdQuery, kMDItemFSContentChangeDate, UInt32(kMDQueryReverseSortOrderFlag.rawValue))
         MDQuerySetMaxCount(mdQuery, 500)
         guard MDQueryExecute(mdQuery, CFOptionFlags(kMDQuerySynchronous.rawValue)) else {

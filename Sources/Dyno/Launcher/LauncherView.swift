@@ -84,13 +84,18 @@ private struct LauncherBody: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack(spacing: 2) {
-            ForEach(model.visibleTabs) { tab in
+        let visible = model.visibleTabs
+        return HStack(spacing: 2) {
+            ForEach(Array(visible.enumerated()), id: \.element.id) { index, tab in
                 let selected = tab == model.tab && model.pages.isEmpty
                 Button { model.open(tab) } label: {
                     HStack(spacing: 5) {
                         Image(systemName: tab.symbol).font(.system(size: 12, weight: .medium))
                         if selected { Text(tab.title).font(.system(size: 12, weight: .semibold)).fixedSize() }
+                        if model.showsTabNumbers {
+                            Text("\(index + 1)").font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
+                                .foregroundStyle(selected ? accent.color : DynoPalette.secondary)
+                        }
                     }
                     .foregroundStyle(selected ? accent.color : DynoPalette.secondary)
                     .padding(.horizontal, selected ? 10 : 8).frame(height: 26)
@@ -98,7 +103,7 @@ private struct LauncherBody: View {
                     .padding(.vertical, 3)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).focusable(false).help(tab.title)
+                .buttonStyle(.plain).focusable(false).help("\(tab.title) (⌘\(index + 1))")
                 .accessibilityLabel(tab.title).accessibilityAddTraits(selected ? [.isSelected] : [])
             }
             .animation(motion, value: model.step)
@@ -108,7 +113,7 @@ private struct LauncherBody: View {
             } else if let first = model.currentActions.first, model.empty == nil {
                 hint(first.title, "↩") { model.perform(first) }
                 hint("Actions", "⌘K") { model.toggleDrawer() }
-                if model.source?.columns == 1 { hint("Pick", "⌘1–9") {}.allowsHitTesting(false).accessibilityHidden(true).help("Command with a number opens one of the first nine rows.") }
+                hint("Tabs", "⌘1–\(visible.count)") {}.allowsHitTesting(false).accessibilityHidden(true).help("Command with a number switches tabs; Option with a number opens one of the first nine rows.")
             }
         }
         .padding(.horizontal, 12).frame(height: 42)
@@ -301,7 +306,7 @@ private struct LauncherListRow: View, Equatable {
             if !item.subtitle.isEmpty { Text(item.subtitle).font(.system(size: 12.5)).foregroundStyle(DynoPalette.secondary).lineLimit(1).truncationMode(.middle) }
             Spacer(minLength: 8)
             ForEach(item.marks, id: \.self) { KeyCap($0) }
-            if let number { KeyCap("⌘\(number)") } else if !item.kind.isEmpty { Text(item.kind).font(.system(size: 12)).foregroundStyle(DynoPalette.secondary).fixedSize() }
+            if let number { KeyCap("⌥\(number)") } else if !item.kind.isEmpty { Text(item.kind).font(.system(size: 12)).foregroundStyle(DynoPalette.secondary).fixedSize() }
         }
         .padding(.horizontal, 13).frame(height: 36)
     }

@@ -115,4 +115,26 @@ import DynoCore
         XCTAssertTrue(island.shouldCollapseOnGlobalClick(at: CGPoint(x: frame.minX - 20, y: frame.midY)))
         island.collapse()
     }
+    @MainActor func testCommandNumberSwitchesIslandTabsBidirectionally() {
+        let (island, services) = island(), store = services.store
+        defer { island.close() }
+        func send(_ key: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: island.panel.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(key)) else { return false }
+            return island.panel.performKeyEquivalent(with: event)
+        }
+        island.show(.overview)
+        store.showingControls = true
+        XCTAssertTrue(send(Key.digits[1], .command))
+        XCTAssertEqual(store.tab, .focus)
+        XCTAssertTrue(send(Key.digits[2], .option))
+        XCTAssertEqual(store.focusSubtab, .timers)
+        XCTAssertTrue(send(Key.digits[3], .command))
+        XCTAssertEqual(store.tab, .notes)
+        XCTAssertTrue(send(Key.digits[4], .command))
+        XCTAssertEqual(store.tab, .settings)
+        XCTAssertTrue(send(Key.digits[0], .command))
+        XCTAssertEqual(store.tab, .overview)
+        XCTAssertFalse(store.showingControls, "Command+1 returns straight to Home dashboard")
+        island.collapse()
+    }
 }

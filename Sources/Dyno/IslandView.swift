@@ -194,10 +194,11 @@ struct IslandTabBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(store.visibleTabs) { tab in
+            ForEach(Array(store.visibleTabs.enumerated()), id: \.element.id) { index, tab in
                 Button {
                     // The focus may be on another tab or on something that goes with the old page. After a click, Tab starts again at the top.
                     if let click = NSApp.currentEvent, click.type == .leftMouseUp { click.window?.makeFirstResponder(nil) }
+                    if tab == .overview { store.showingControls = false }
                     store.tab = tab
                 } label: {
                     Text(Image(systemName: tab.symbol)).font(.system(size: 14, weight: .medium))
@@ -220,7 +221,7 @@ struct IslandTabBar: View {
                 }
                 .accessibilityLabel(tab.title)
                 .accessibilityAddTraits(store.tab == tab ? [.isSelected] : [])
-                .help(tab.title)
+                .help("\(tab.title) (⌘\(index + 1))")
             }
         }
         .padding(.horizontal, 20).padding(.top, 5).padding(.bottom, 11)
